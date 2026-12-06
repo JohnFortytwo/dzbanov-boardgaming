@@ -6,7 +6,7 @@ Jednoduchý Windows overlay: klávesa **`;`** (nebo tlačítko) zapne/vypne makr
 
 - **Start:** jednou stiskne `F` (hold-position toggle ve hře), pak opakovaně `3` každých 100–250 ms (náhodný jitter).
 - Klávesa `3` je **horní řada číslic** (scan code hlavní klávesnice — u české layoutu stejná fyzická klávesa jako š / digit 3), **ne** numpad.
-- **Stop:** přestane mačkat `3`. `F` znovu nestiskne.
+- **Stop:** jednou stiskne `F` (hold-position vypne), pak přestane mačkat `3`.
 - Overlay je vždy nahoře (always-on-top). Zavření okna makro bezpečně vypne.
 
 ## Spuštění

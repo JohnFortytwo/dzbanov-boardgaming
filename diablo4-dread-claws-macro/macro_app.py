@@ -4,7 +4,7 @@ Diablo IV — Dread Claws Warlock macro.
 
 Toggle (semicolon `;` or overlay button):
   start → press F once, then spam 3 every 100–250 ms (random jitter)
-  stop  → stop pressing 3 (do not press F again)
+  stop  → press F once (hold-position off), then halt 3
 
 Windows-only global hotkey + always-on-top overlay.
 Closing the window stops the macro cleanly.
@@ -37,7 +37,7 @@ GLOW = "#8b1a0a"
 
 
 class MacroEngine:
-    """Thread-safe macro: start/stop, F once on start, spam 3 while running."""
+    """Thread-safe macro: F once on start/stop; spam digit-row 3 while running."""
 
     def __init__(self) -> None:
         self._running = False
@@ -78,6 +78,8 @@ class MacroEngine:
             if not self._running:
                 return
             self._running = False
+            # Hold-position toggle off — F once first, then halt 3 spam.
+            tap_f()
             self._stop_event.set()
             worker = self._worker
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
@@ -186,7 +188,7 @@ class OverlayApp:
 
         tip = tk.Label(
             panel,
-            text="Start: F jednou → spam 3 (horní řada)\nStop: jen přestane 3\nHotkey: ;  (globální)",
+            text="Start: F jednou → spam 3 (horní řada)\nStop: F jednou → stop 3\nHotkey: ;  (globální)",
             fg=FG_DIM,
             bg=BG_PANEL,
             font=body_font,
