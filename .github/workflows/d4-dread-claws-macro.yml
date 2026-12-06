@@ -29,17 +29,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: PyInstaller
+      - name: PyInstaller onedir
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed `
+          pyinstaller --noconfirm --clean --onedir --windowed `
             --name "D4-DreadClaws-Macro" `
+            --version-file version_info.txt `
             --hidden-import=pynput.keyboard._win32 `
             --hidden-import=pynput._util.win32 `
             macro_app.py
 
-      - name: Upload exe
+      - name: Upload onedir folder
         uses: actions/upload-artifact@v4
         with:
           name: D4-DreadClaws-Macro
-          path: diablo4-dread-claws-macro/dist/D4-DreadClaws-Macro.exe
+          path: diablo4-dread-claws-macro/dist/D4-DreadClaws-Macro/
           if-no-files-found: error

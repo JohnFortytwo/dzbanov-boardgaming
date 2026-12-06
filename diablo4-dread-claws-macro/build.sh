@@ -6,8 +6,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 echo "This project targets Windows."
-echo "To produce dist/D4-DreadClaws-Macro.exe, run build.bat on a Windows machine."
+echo "To produce dist/D4-DreadClaws-Macro/, run build.bat on a Windows machine."
 echo
 echo "Quick source check (this host)..."
-python3 -m py_compile macro_app.py
-echo "OK: macro_app.py compiles."
+python3 -m py_compile macro_app.py win_keys.py
+echo "OK: sources compile."

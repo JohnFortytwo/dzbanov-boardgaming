@@ -18,7 +18,8 @@ import tkinter as tk
 from tkinter import font as tkfont
 
 from pynput import keyboard
-from pynput.keyboard import Controller
+
+from win_keys import tap_digit_row_3, tap_f
 
 # --- timing ---
 MIN_INTERVAL_S = 0.100
@@ -39,7 +40,6 @@ class MacroEngine:
     """Thread-safe macro: start/stop, F once on start, spam 3 while running."""
 
     def __init__(self) -> None:
-        self._controller = Controller()
         self._running = False
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -68,8 +68,7 @@ class MacroEngine:
             self._running = True
             self._stop_event.clear()
             # Hold-position is a toggle in-game — press F once, do not hold.
-            self._controller.press("f")
-            self._controller.release("f")
+            tap_f()
             self._worker = threading.Thread(target=self._loop, name="macro-3", daemon=True)
             self._worker.start()
         self._notify(True)
@@ -87,8 +86,8 @@ class MacroEngine:
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
-            self._controller.press("3")
-            self._controller.release("3")
+            # Top number-row 3 (scan 0x04) — never VK_NUMPAD3.
+            tap_digit_row_3()
             delay = random.uniform(MIN_INTERVAL_S, MAX_INTERVAL_S)
             # Wake early if stopped mid-wait
             if self._stop_event.wait(delay):
@@ -187,7 +186,7 @@ class OverlayApp:
 
         tip = tk.Label(
             panel,
-            text="Start: F jednou → spam 3\nStop: jen přestane 3\nHotkey: ;  (globální)",
+            text="Start: F jednou → spam 3 (horní řada)\nStop: jen přestane 3\nHotkey: ;  (globální)",
             fg=FG_DIM,
             bg=BG_PANEL,
             font=body_font,

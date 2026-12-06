@@ -1,6 +1,7 @@
 @echo off
-REM Build clickable Windows .exe for Dread Claws Warlock macro.
-REM Run this on Windows (Python 3.11+ recommended).
+REM Build Windows app folder (onedir) for Dread Claws Warlock macro.
+REM Prefer onedir over onefile: fewer false SmartScreen hits from temp unpackers.
+REM Unsigned builds can still show SmartScreen — see README (More info → Run anyway).
 
 setlocal
 cd /d "%~dp0"
@@ -23,9 +24,10 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [3/3] PyInstaller one-file windowed build...
-pyinstaller --noconfirm --clean --onefile --windowed ^
+echo [3/3] PyInstaller onedir windowed build...
+pyinstaller --noconfirm --clean --onedir --windowed ^
   --name "D4-DreadClaws-Macro" ^
+  --version-file version_info.txt ^
   --hidden-import=pynput.keyboard._win32 ^
   --hidden-import=pynput._util.win32 ^
   macro_app.py
@@ -35,7 +37,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Done. EXE:
-echo   %~dp0dist\D4-DreadClaws-Macro.exe
-echo Double-click that file. No Python needed for the end user.
+echo Done. Launch:
+echo   %~dp0dist\D4-DreadClaws-Macro\D4-DreadClaws-Macro.exe
+echo Keep the whole folder together (onedir). No Python needed for the end user.
 endlocal
