@@ -54,8 +54,11 @@ ACCENT_RUN = "#c43c1a"
 ACCENT_STOP = "#5a7a3a"
 BORDER = "#6b2a18"
 GLOW = "#8b1a0a"
-READY_FG = "#c8e6a0"
-CD_FG = "#8a7a6a"
+READY_FG = "#1a3d12"
+READY_BG = "#3d8f2e"
+CD_FG = "#3d1010"
+CD_BG = "#a03028"
+DEBUG_BG = "#0a0605"
 
 
 def _vk(key) -> int | None:
@@ -193,6 +196,8 @@ class OverlayApp:
         self._toggle_pending = False
         self._log: deque[str] = deque(maxlen=LOG_MAX)
         self._preview_imgtk = None
+        self._zoom = 3
+        self._last_client = (2560, 1080)
 
         self.engine = MacroEngine(self.cfg, on_log=self._queue_log, on_state=self._on_engine_state)
 
@@ -261,14 +266,59 @@ class OverlayApp:
         )
         self.toggle_btn.pack(fill="x", pady=(0, 8))
 
-        # Evade preview
-        tk.Label(panel, text="Evade ROI (živý náhled)", fg=FG_DIM, bg=BG_PANEL, font=body).pack(anchor="w")
-        self.preview_label = tk.Label(panel, bg="#000000", width=18, height=5)
-        self.preview_label.pack(fill="x", pady=(2, 4))
+        # Live calibration (works while STOPPED too)
+        tk.Label(
+            panel,
+            text="Kalibrace evade (živě i když ZASTAVENO)",
+            fg=FG_DIM,
+            bg=BG_PANEL,
+            font=body,
+        ).pack(anchor="w")
 
-        self.evade_var = tk.StringVar(value="Evade: —")
-        self.evade_label = tk.Label(panel, textvariable=self.evade_var, fg=FG, bg=BG_PANEL, font=btn_font)
-        self.evade_label.pack(anchor="w")
+        zoom_row = tk.Frame(panel, bg=BG_PANEL)
+        zoom_row.pack(fill="x", pady=(2, 2))
+        tk.Label(zoom_row, text="Zoom náhledu", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
+        self.zoom_var = tk.IntVar(value=self._zoom)
+        for z in (2, 3, 4):
+            tk.Radiobutton(
+                zoom_row,
+                text=f"{z}×",
+                variable=self.zoom_var,
+                value=z,
+                command=self._on_zoom,
+                bg=BG_PANEL,
+                fg=FG,
+                selectcolor=BG,
+                activebackground=BG_PANEL,
+                activeforeground=FG,
+                highlightthickness=0,
+            ).pack(side="right", padx=2)
+
+        self.preview_label = tk.Label(panel, bg="#000000")
+        self.preview_label.pack(pady=(2, 4))
+
+        # Big READY / CD debug panel
+        self.evade_var = tk.StringVar(value="—")
+        self.evade_label = tk.Label(
+            panel,
+            textvariable=self.evade_var,
+            fg=FG,
+            bg=DEBUG_BG,
+            font=tkfont.Font(family="Segoe UI", size=16, weight="bold"),
+            pady=8,
+            width=22,
+        )
+        self.evade_label.pack(fill="x", pady=(2, 2))
+
+        self.compare_var = tk.StringVar(value="jas Y=—  práh=—")
+        self.compare_label = tk.Label(
+            panel,
+            textvariable=self.compare_var,
+            fg=FG,
+            bg=BG_PANEL,
+            font=tkfont.Font(family="Consolas", size=10, weight="bold"),
+        )
+        self.compare_label.pack(anchor="w")
 
         self.meta_var = tk.StringVar(value="capture: —")
         tk.Label(panel, textvariable=self.meta_var, fg=FG_DIM, bg=BG_PANEL, font=mono).pack(anchor="w")
@@ -276,7 +326,7 @@ class OverlayApp:
         # Threshold
         thr_row = tk.Frame(panel, bg=BG_PANEL)
         thr_row.pack(fill="x", pady=(6, 2))
-        tk.Label(thr_row, text="Práh jasu", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
+        tk.Label(thr_row, text="Práh jasu (jádro ikony)", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
         self.thr_var = tk.DoubleVar(value=self.cfg.threshold)
         self.thr_label = tk.Label(thr_row, text=f"{self.cfg.threshold:.0f}", fg=FG, bg=BG_PANEL, font=mono, width=4)
         self.thr_label.pack(side="right")
@@ -295,15 +345,22 @@ class OverlayApp:
             showvalue=0,
         ).pack(fill="x")
 
-        # ROI nudge
+        # ROI nudge + size
         nudge = tk.Frame(panel, bg=BG_PANEL)
         nudge.pack(fill="x", pady=(4, 2))
-        tk.Label(nudge, text="ROI posun", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
-        for text, dx, dy in (("←", -0.004, 0), ("→", 0.004, 0), ("↑", 0, -0.004), ("↓", 0, 0.004)):
+        tk.Label(nudge, text="ROI posun / velikost", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
+        for text, cmd in (
+            ("＋", lambda: self._nudge_size(+0.004)),
+            ("－", lambda: self._nudge_size(-0.004)),
+            ("←", lambda: self._nudge_roi(-0.003, 0)),
+            ("→", lambda: self._nudge_roi(+0.003, 0)),
+            ("↑", lambda: self._nudge_roi(0, -0.003)),
+            ("↓", lambda: self._nudge_roi(0, +0.003)),
+        ):
             tk.Button(
                 nudge,
                 text=text,
-                command=lambda x=dx, y=dy: self._nudge_roi(x, y),
+                command=cmd,
                 bg=BG,
                 fg=FG,
                 relief="flat",
@@ -346,14 +403,27 @@ class OverlayApp:
         self.cfg.threshold = float(self.thr_var.get())
         self.thr_label.configure(text=f"{self.cfg.threshold:.0f}")
 
+    def _on_zoom(self) -> None:
+        self._zoom = int(self.zoom_var.get())
+
     def _nudge_roi(self, dx: float, dy: float) -> None:
         r = self.cfg.roi
         self.cfg.roi = RoiNorm(r.left + dx, r.top + dy, r.width, r.height).clamp()
 
+    def _nudge_size(self, dh: float) -> None:
+        r = self.cfg.roi
+        # Height drives square side; width synced for ultrawide clients.
+        nh = r.height + dh
+        cw, ch = self._last_client
+        side = max(16, int(round(nh * ch)))
+        nw = side / max(1, cw)
+        self.cfg.roi = RoiNorm(r.left, r.top, nw, nh).clamp()
+
     def _save_cfg(self) -> None:
         self.cfg.threshold = float(self.thr_var.get())
-        save_config(self.cfg)
-        self._queue_log("config uložen")
+        cw, ch = self._last_client
+        save_config(self.cfg, client_w=cw, client_h=ch)
+        self._queue_log("config uložen (čtverec ROI)")
 
     def _queue_log(self, msg: str) -> None:
         ts = time.strftime("%H:%M:%S")
@@ -425,34 +495,48 @@ class OverlayApp:
 
     def _preview_tick(self) -> None:
         try:
+            from evade_detect import CORE_RADIUS_FRAC
+            from PIL import ImageDraw, ImageTk
+
             ready, bright, img, src = self.engine.sample_evade()
             target = resolve_capture_target()
+            self._last_client = (target.width, target.height)
             x, y, w, h = roi_to_pixels(target.width, target.height, self.cfg.roi)
+            thr = float(self.cfg.threshold)
             self.meta_var.set(
-                f"{src} client {target.width}x{target.height}  ROI {x},{y} {w}x{h}  Y={bright:.0f}"
+                f"{src} client {target.width}x{target.height}  "
+                f"ROI {x},{y} {w}x{h} (1:1)  zoom {self._zoom}×"
             )
+
             if ready is None:
-                self.evade_var.set("Evade: ? (není capture)")
-                self.evade_label.configure(fg=FG_DIM)
+                self.evade_var.set("?  NENÍ CAPTURE")
+                self.evade_label.configure(fg=FG_DIM, bg=DEBUG_BG)
+                self.compare_var.set(f"jas Y=?   práh={thr:.0f}   (jádro kruhu)")
             elif ready:
-                self.evade_var.set(f"Evade: READY  ({bright:.0f})")
-                self.evade_label.configure(fg=READY_FG)
+                self.evade_var.set("READY")
+                self.evade_label.configure(fg="#e8ffe0", bg=READY_BG)
+                self.compare_var.set(f"jas Y={bright:.0f}  ≥  práh={thr:.0f}   (jádro)")
             else:
-                self.evade_var.set(f"Evade: CD  ({bright:.0f})")
-                self.evade_label.configure(fg=CD_FG)
+                self.evade_var.set("CD")
+                self.evade_label.configure(fg="#ffe8e0", bg=CD_BG)
+                self.compare_var.set(f"jas Y={bright:.0f}  <  práh={thr:.0f}   (jádro)")
 
             if img is not None:
-                # Upscale for visibility
-                try:
-                    from PIL import ImageTk
-
-                    show = img.resize((max(72, img.width * 4), max(72, img.height * 4)))
-                    self._preview_imgtk = ImageTk.PhotoImage(show)
-                    self.preview_label.configure(image=self._preview_imgtk, width=show.width, height=show.height)
-                except Exception:
-                    pass
+                z = max(2, min(4, int(self._zoom)))
+                show = img.resize((img.width * z, img.height * z), resample=0)  # nearest
+                draw = ImageDraw.Draw(show)
+                cx, cy = show.width // 2, show.height // 2
+                # Crosshair
+                draw.line((cx, 0, cx, show.height), fill=(255, 220, 80), width=1)
+                draw.line((0, cy, show.width, cy), fill=(255, 220, 80), width=1)
+                # Sample core circle (same region used for luma)
+                rad = int(CORE_RADIUS_FRAC * min(img.width, img.height) * z)
+                draw.ellipse((cx - rad, cy - rad, cx + rad, cy + rad), outline=(80, 220, 255), width=2)
+                self._preview_imgtk = ImageTk.PhotoImage(show)
+                self.preview_label.configure(image=self._preview_imgtk)
         except Exception:
-            self.evade_var.set("Evade: chyba")
+            self.evade_var.set("CHYBA")
+            self.evade_label.configure(fg=FG, bg=CD_BG)
         finally:
             try:
                 self.root.after(PREVIEW_MS, self._preview_tick)

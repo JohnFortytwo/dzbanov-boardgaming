@@ -16,12 +16,13 @@ Windows overlay + evade detekce z obrazovky.
 
 Makro hledá okno **Diablo IV** (client area). Fallback: pravý monitor.
 
-ROI je vlevo od skill slotu 1, vpravo od červené HP koule. Výchozí odhad (zlomky client velikosti):
+ROI je vlevo od skill slotu 1, vpravo od červené HP koule. Capture je vždy **čtverec 1:1** (výška ROI určuje stranu — OK i na ultrawide 2560×1080).
 
-- `left=0.455 top=0.905 width=0.026 height=0.042` (~1920×1080)
-- Práh jasu výchozí **115** (jasný = READY, tmavý = CD)
+- Výchozí zlomky (blízko kalibrace na UW): `left=0.598 top=0.825 height=0.048`
+- Jas se bere z **jádra kruhu** (ne z tmavého rámečku). Práh výchozí **100**.
+- Overlay: velký **READY (zelená) / CD (červená)**, `jas Y vs práh`, zoom **2×/3×/4×** + kříž + kruh vzorku — funguje i když je makro ZASTAVENO.
 
-V overlay uvidíš **živý výřez**, stav **READY/CD**, práh (posuvník) a posun ROI šipkami. **Uložit práh/ROI** zapíše `evade_config.json`.
+**Uložit práh/ROI** zapíše `evade_config.json`.
 
 ## Spuštění
 
