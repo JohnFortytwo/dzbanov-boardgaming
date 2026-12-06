@@ -3,8 +3,8 @@
 Diablo IV — Dread Claws Warlock macro.
 
 Toggle (semicolon `;` or overlay button):
-  start → press F once, then spam 3 every 100–250 ms (random jitter)
-  stop  → press F once (hold-position off), then halt 3
+  start → press F once, then spam top-row 3 every 100–250 ms (random jitter)
+  stop  → (1) halt 3, (2) press F once, (3) end
 
 Windows-only global hotkey + always-on-top overlay.
 Closing the window stops the macro cleanly.
@@ -14,16 +14,22 @@ from __future__ import annotations
 
 import random
 import threading
+import time
 import tkinter as tk
 from tkinter import font as tkfont
 
 from pynput import keyboard
+from pynput.keyboard import KeyCode
 
 from win_keys import tap_digit_row_3, tap_f
 
 # --- timing ---
 MIN_INTERVAL_S = 0.100
 MAX_INTERVAL_S = 0.250
+# Ignore duplicate ; events (press/release / repeat) that would start then instantly stop.
+TOGGLE_DEBOUNCE_S = 0.40
+# Let physical ; (and Shift on Czech layouts) release before we inject F/3.
+HOTKEY_SETTLE_MS = 50
 
 # Diablo-inspired palette (hellish / gothic — not purple SaaS)
 BG = "#140a08"
@@ -35,9 +41,12 @@ ACCENT_STOP = "#5a7a3a"
 BORDER = "#6b2a18"
 GLOW = "#8b1a0a"
 
+# OEM_1 is the ;: key on US and many layouts (incl. Czech programmers).
+VK_OEM_1 = 0xBA
+
 
 class MacroEngine:
-    """Thread-safe macro: F once on start/stop; spam digit-row 3 while running."""
+    """Thread-safe macro: F on start; halt-3 then F on stop; spam digit-row 3 while running."""
 
     def __init__(self) -> None:
         self._running = False
@@ -65,12 +74,26 @@ class MacroEngine:
         with self._lock:
             if self._running:
                 return
-            self._running = True
             self._stop_event.clear()
+            self._running = True
+
+        try:
             # Hold-position is a toggle in-game — press F once, do not hold.
             tap_f()
-            self._worker = threading.Thread(target=self._loop, name="macro-3", daemon=True)
-            self._worker.start()
+            worker = threading.Thread(target=self._loop, name="macro-3", daemon=True)
+            with self._lock:
+                if not self._running:
+                    return
+                self._worker = worker
+            worker.start()
+        except Exception:
+            with self._lock:
+                self._running = False
+                self._stop_event.set()
+                self._worker = None
+            self._notify(False)
+            return
+
         self._notify(True)
 
     def stop(self) -> None:
@@ -78,20 +101,31 @@ class MacroEngine:
             if not self._running:
                 return
             self._running = False
-            # Hold-position toggle off — F once first, then halt 3 spam.
-            tap_f()
             self._stop_event.set()
             worker = self._worker
+            self._worker = None
+
+        # (1) Stop sending 3 first.
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
-            worker.join(timeout=1.0)
+            worker.join(timeout=1.5)
+
+        # (2) Press F once (hold-position off).
+        try:
+            tap_f()
+        except Exception:
+            pass
+
+        # (3) End / notify stopped.
         self._notify(False)
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
-            # Top number-row 3 (scan 0x04) — never VK_NUMPAD3.
-            tap_digit_row_3()
+            # Top number-row 3 (VK_3) — never VK_NUMPAD3.
+            try:
+                tap_digit_row_3()
+            except Exception:
+                pass
             delay = random.uniform(MIN_INTERVAL_S, MAX_INTERVAL_S)
-            # Wake early if stopped mid-wait
             if self._stop_event.wait(delay):
                 break
 
@@ -104,23 +138,36 @@ class MacroEngine:
                 pass
 
 
+def _is_semicolon_key(key) -> bool:
+    if not isinstance(key, KeyCode):
+        return False
+    if key.char == ";":
+        return True
+    if key.vk == VK_OEM_1:
+        return True
+    return False
+
+
 class OverlayApp:
     """Always-on-top Diablo-inspired overlay with toggle button."""
 
     def __init__(self) -> None:
         self.engine = MacroEngine()
+        self._last_toggle_mono = 0.0
+        self._toggle_pending = False
+
         self.root = tk.Tk()
         self.root.title("D4 · Dread Claws")
         self.root.configure(bg=BG)
         self.root.attributes("-topmost", True)
         self.root.resizable(False, False)
-        # Compact overlay; keep it out of the way of the action bar
         self.root.geometry("+40+80")
 
         self._build_ui()
         self.engine.set_state_callback(self._on_engine_state)
 
-        self._hotkey_listener = keyboard.GlobalHotKeys({";": self._hotkey_toggle})
+        # Press-only listener (not release) + debounce — avoids start→instant-stop.
+        self._hotkey_listener = keyboard.Listener(on_press=self._on_key_press)
         self._hotkey_listener.start()
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -171,7 +218,7 @@ class OverlayApp:
         self.toggle_btn = tk.Button(
             panel,
             text="SPUSTIT  (;)",
-            command=self._ui_toggle,
+            command=self._button_toggle,
             bg=ACCENT_STOP,
             fg=FG,
             activebackground="#6e9448",
@@ -188,7 +235,7 @@ class OverlayApp:
 
         tip = tk.Label(
             panel,
-            text="Start: F jednou → spam 3 (horní řada)\nStop: F jednou → stop 3\nHotkey: ;  (globální)",
+            text="Start: F → spam 3 (horní řada)\nStop: halt 3 → F → end\nHotkey: ;  (globální)",
             fg=FG_DIM,
             bg=BG_PANEL,
             font=body_font,
@@ -196,11 +243,31 @@ class OverlayApp:
         )
         tip.pack(anchor="w", pady=(10, 0))
 
-    def _hotkey_toggle(self) -> None:
-        # Hotkey fires on listener thread — hop to Tk
-        self.root.after(0, self._ui_toggle)
+    def _on_key_press(self, key) -> None:
+        if not _is_semicolon_key(key):
+            return
+        now = time.monotonic()
+        if now - self._last_toggle_mono < TOGGLE_DEBOUNCE_S:
+            return
+        if self._toggle_pending:
+            return
+        self._last_toggle_mono = now
+        self._toggle_pending = True
+        # Hop to Tk; settle so ; / Shift are released before injecting keys.
+        try:
+            self.root.after(HOTKEY_SETTLE_MS, self._hotkey_toggle_apply)
+        except Exception:
+            self._toggle_pending = False
 
-    def _ui_toggle(self) -> None:
+    def _hotkey_toggle_apply(self) -> None:
+        self._toggle_pending = False
+        self.engine.toggle()
+
+    def _button_toggle(self) -> None:
+        now = time.monotonic()
+        if now - self._last_toggle_mono < TOGGLE_DEBOUNCE_S:
+            return
+        self._last_toggle_mono = now
         self.engine.toggle()
 
     def _on_engine_state(self, running: bool) -> None:
