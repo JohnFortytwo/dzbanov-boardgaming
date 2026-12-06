@@ -1,10 +1,10 @@
 {
   "roi": {
-    "left": 0.598,
+    "left": 0.601171875,
     "top": 0.825,
-    "width": 0.020,
-    "height": 0.048
+    "width": 0.01875,
+    "height": 0.044444444444444446
   },
-  "threshold": 100.0,
-  "notes": "ROI fractions relative to Diablo IV client (incl. ultrawide 2560x1080). Capture forced 1:1 square (height drives side). Brightness = center-circle luma. Defaults near Jan's calibrated ultrawide spot."
+  "threshold": 60.0,
+  "notes": "ROI fractions relative to Diablo IV client (incl. ultrawide 2560x1080). Capture forced 1:1 square (height drives side). Brightness = center-circle luma. Defaults = Jan calibration: ROI 1539,891 48x48, práh 60."
 }

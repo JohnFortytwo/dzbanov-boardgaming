@@ -8,17 +8,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 # Default ROI as fractions of Diablo *client* size (works on 16:9 and ultrawide).
-# Position approx. Jan's calibrated ultrawide spot (2560×1080 → ~ROI near 1533,895).
-# Height drives a 1:1 pixel square (circular evade icon); width is kept in sync on save.
+# Jan's calibrated ultrawide spot: client 2560×1080 → ROI 1539,891 · 48×48 · práh 60.
+# left=1539/2560, top=891/1080, height=48/1080, width=48/2560 (square via height).
 DEFAULT_ROI = {
-    "left": 0.598,
-    "top": 0.825,
-    "width": 0.020,
-    "height": 0.048,
+    "left": 1539 / 2560,
+    "top": 891 / 1080,
+    "width": 48 / 2560,
+    "height": 48 / 1080,
 }
 
 # With center-core sampling, ready boot is bright; CD is dark. Tweaked in UI.
-DEFAULT_THRESHOLD = 100.0
+DEFAULT_THRESHOLD = 60.0
 CORE_RADIUS_FRAC = 0.38  # sample only brighter core inside circular icon
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Diablo IV — Dread Claws Warlock macro (v1.1).
+Diablo IV — Dread Claws Warlock macro (v1.1.2).
 
 Toggle: `;` or `` ` `` (same physical key Czech/EN)
 While running:
@@ -345,17 +345,17 @@ class OverlayApp:
             showvalue=0,
         ).pack(fill="x")
 
-        # ROI nudge + size
+        # ROI nudge + size (1px arrows, 2px size — relative to last known client)
         nudge = tk.Frame(panel, bg=BG_PANEL)
         nudge.pack(fill="x", pady=(4, 2))
-        tk.Label(nudge, text="ROI posun / velikost", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
+        tk.Label(nudge, text="ROI posun / velikost (1 px)", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
         for text, cmd in (
-            ("＋", lambda: self._nudge_size(+0.004)),
-            ("－", lambda: self._nudge_size(-0.004)),
-            ("←", lambda: self._nudge_roi(-0.003, 0)),
-            ("→", lambda: self._nudge_roi(+0.003, 0)),
-            ("↑", lambda: self._nudge_roi(0, -0.003)),
-            ("↓", lambda: self._nudge_roi(0, +0.003)),
+            ("＋", lambda: self._nudge_size(+2)),
+            ("－", lambda: self._nudge_size(-2)),
+            ("←", lambda: self._nudge_roi(-1, 0)),
+            ("→", lambda: self._nudge_roi(+1, 0)),
+            ("↑", lambda: self._nudge_roi(0, -1)),
+            ("↓", lambda: self._nudge_roi(0, +1)),
         ):
             tk.Button(
                 nudge,
@@ -406,16 +406,23 @@ class OverlayApp:
     def _on_zoom(self) -> None:
         self._zoom = int(self.zoom_var.get())
 
-    def _nudge_roi(self, dx: float, dy: float) -> None:
-        r = self.cfg.roi
-        self.cfg.roi = RoiNorm(r.left + dx, r.top + dy, r.width, r.height).clamp()
-
-    def _nudge_size(self, dh: float) -> None:
-        r = self.cfg.roi
-        # Height drives square side; width synced for ultrawide clients.
-        nh = r.height + dh
+    def _nudge_roi(self, dx_px: int, dy_px: int) -> None:
+        """Move ROI by whole client pixels (default arrows = 1 px)."""
         cw, ch = self._last_client
-        side = max(16, int(round(nh * ch)))
+        r = self.cfg.roi
+        self.cfg.roi = RoiNorm(
+            r.left + dx_px / max(1, cw),
+            r.top + dy_px / max(1, ch),
+            r.width,
+            r.height,
+        ).clamp()
+
+    def _nudge_size(self, dside_px: int) -> None:
+        """Grow/shrink square side by whole pixels (default +/- = 2 px)."""
+        r = self.cfg.roi
+        cw, ch = self._last_client
+        side = max(16, int(round(r.height * max(1, ch))) + int(dside_px))
+        nh = side / max(1, ch)
         nw = side / max(1, cw)
         self.cfg.roi = RoiNorm(r.left, r.top, nw, nh).clamp()
 

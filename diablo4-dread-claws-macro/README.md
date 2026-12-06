@@ -18,8 +18,9 @@ Makro hledá okno **Diablo IV** (client area). Fallback: pravý monitor.
 
 ROI je vlevo od skill slotu 1, vpravo od červené HP koule. Capture je vždy **čtverec 1:1** (výška ROI určuje stranu — OK i na ultrawide 2560×1080).
 
-- Výchozí zlomky (blízko kalibrace na UW): `left=0.598 top=0.825 height=0.048`
-- Jas se bere z **jádra kruhu** (ne z tmavého rámečku). Práh výchozí **100**.
+- Výchozí kalibrace (UW 2560×1080): ROI **1539,891 · 48×48** → `left=1539/2560 top=891/1080 height=48/1080`
+- Jas se bere z **jádra kruhu** (ne z tmavého rámečku). Práh výchozí **60**. Zoom náhledu výchozí **3×**.
+- Šipky ROI posouvají o **1 px**; velikost **±2 px**.
 - Overlay: velký **READY (zelená) / CD (červená)**, `jas Y vs práh`, zoom **2×/3×/4×** + kříž + kruh vzorku — funguje i když je makro ZASTAVENO.
 
 **Uložit práh/ROI** zapíše `evade_config.json`.
