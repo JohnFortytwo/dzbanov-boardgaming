@@ -1,8 +1,4 @@
-"""Windows key taps via SendInput.
-
-Uses main-keyboard virtual keys (VK_3 / VK_F), never numpad.
-Diablo binds skills to the top digit row (Czech: digit 3 / š above W–E).
-"""
+"""Windows key taps via SendInput (main keyboard VKs / scan codes)."""
 
 from __future__ import annotations
 
@@ -12,11 +8,20 @@ from ctypes import wintypes
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_SCANCODE = 0x0008
 MAPVK_VK_TO_VSC = 0
 
-# Main keyboard — NOT VK_NUMPAD3 (0x63)
+# Main row — NOT numpad
 VK_3 = 0x33
-VK_F = 0x46
+VK_4 = 0x34
+VK_SPACE = 0x20
+VK_OEM_1 = 0xBA  # ;:
+VK_OEM_3 = 0xC0  # `~
+
+# Physical scan codes (Set 1) — layout-independent for Diablo
+SCAN_3_SH = 0x04  # top-row 3 / Czech š
+SCAN_4_C = 0x05  # top-row 4 / Czech č
+SCAN_SPACE = 0x39
 
 ULONG_PTR = ctypes.c_size_t
 
@@ -65,12 +70,13 @@ class INPUT(ctypes.Structure):
     )
 
 
-def _send_vk(vk: int, *, key_up: bool = False) -> None:
+def _require_win() -> None:
     if sys.platform != "win32":
-        raise RuntimeError("win_keys only works on Windows")
-    user32 = ctypes.windll.user32
-    scan = user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xFF
-    flags = KEYEVENTF_KEYUP if key_up else 0
+        raise RuntimeError("Windows only")
+
+
+def _send(vk: int = 0, scan: int = 0, flags: int = 0) -> None:
+    _require_win()
     inp = INPUT()
     inp.type = INPUT_KEYBOARD
     inp.union.ki = KEYBDINPUT(
@@ -80,20 +86,32 @@ def _send_vk(vk: int, *, key_up: bool = False) -> None:
         time=0,
         dwExtraInfo=0,
     )
-    sent = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
+    sent = ctypes.windll.user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
     if sent != 1:
-        raise OSError(f"SendInput failed for vk=0x{vk:02x}")
+        raise OSError(f"SendInput failed vk={vk:#x} scan={scan:#x}")
 
 
 def tap_vk(vk: int) -> None:
-    _send_vk(vk, key_up=False)
-    _send_vk(vk, key_up=True)
+    scan = ctypes.windll.user32.MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) & 0xFF
+    _send(vk=vk, scan=scan, flags=0)
+    _send(vk=vk, scan=scan, flags=KEYEVENTF_KEYUP)
 
 
-def tap_digit_row_3() -> None:
-    """Top number-row 3 — never numpad 3."""
-    tap_vk(VK_3)
+def tap_scancode(scan: int) -> None:
+    """Physical key tap — best for Czech/EN Diablo binds."""
+    _send(vk=0, scan=scan, flags=KEYEVENTF_SCANCODE)
+    _send(vk=0, scan=scan, flags=KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP)
 
 
-def tap_f() -> None:
-    tap_vk(VK_F)
+def tap_skill_3() -> None:
+    """Top-row 3 / Czech š — same physical key (scan 0x04)."""
+    tap_scancode(SCAN_3_SH)
+
+
+def tap_skill_4() -> None:
+    """Top-row 4 / Czech č — same physical key (scan 0x05)."""
+    tap_scancode(SCAN_4_C)
+
+
+def tap_space() -> None:
+    tap_scancode(SCAN_SPACE)

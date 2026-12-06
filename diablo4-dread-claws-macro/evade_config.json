@@ -1,0 +1,10 @@
+{
+  "roi": {
+    "left": 0.455,
+    "top": 0.905,
+    "width": 0.026,
+    "height": 0.042
+  },
+  "threshold": 115.0,
+  "notes": "ROI fractions relative to Diablo IV client. Evade = left of skill 1, right of HP globe. Estimated from dual-monitor ref (Diablo on right half) for ~1920x1080 HUD. Threshold calibrated so ready (bright boot) >= 115; tweak in UI."
+}

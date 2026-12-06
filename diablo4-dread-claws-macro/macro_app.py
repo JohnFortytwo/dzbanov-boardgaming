@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Diablo IV — Dread Claws Warlock macro.
+Diablo IV — Dread Claws Warlock macro (v1.1).
 
-Toggle (semicolon `;` or overlay button):
-  start → press F once, then spam top-row 3 every 100–250 ms (random jitter)
-  stop  → (1) halt 3, (2) press F once, (3) end
-
-Windows-only global hotkey + always-on-top overlay.
-Closing the window stops the macro cleanly.
+Toggle: `;` or `` ` `` (same physical key Czech/EN)
+While running:
+  - spam skill via physical top-row 3 / š (scan 0x04)
+  - intercept 4 / č → if evade READY send Space, else send skill 4/č
+No F / hold-position.
+Overlay shows live evade ROI preview + READY/CD + key log.
 """
 
 from __future__ import annotations
@@ -16,22 +16,36 @@ import random
 import threading
 import time
 import tkinter as tk
+from collections import deque
 from tkinter import font as tkfont
 
 from pynput import keyboard
 from pynput.keyboard import KeyCode
 
-from win_keys import tap_digit_row_3, tap_f
+from evade_detect import (
+    EvadeConfig,
+    RoiNorm,
+    is_evade_ready,
+    load_config,
+    roi_to_pixels,
+    save_config,
+)
+from win_capture import grab_region_rgb, resolve_capture_target
+from win_keys import (
+    VK_4,
+    VK_OEM_1,
+    VK_OEM_3,
+    tap_skill_3,
+    tap_skill_4,
+    tap_space,
+)
 
-# --- timing ---
 MIN_INTERVAL_S = 0.100
 MAX_INTERVAL_S = 0.250
-# Ignore duplicate ; events (press/release / repeat) that would start then instantly stop.
 TOGGLE_DEBOUNCE_S = 0.40
-# Let physical ; (and Shift on Czech layouts) release before we inject F/3.
-HOTKEY_SETTLE_MS = 50
+PREVIEW_MS = 200
+LOG_MAX = 12
 
-# Diablo-inspired palette (hellish / gothic — not purple SaaS)
 BG = "#140a08"
 BG_PANEL = "#1c0f0c"
 FG = "#e8d5b5"
@@ -40,28 +54,58 @@ ACCENT_RUN = "#c43c1a"
 ACCENT_STOP = "#5a7a3a"
 BORDER = "#6b2a18"
 GLOW = "#8b1a0a"
+READY_FG = "#c8e6a0"
+CD_FG = "#8a7a6a"
 
-# OEM_1 is the ;: key on US and many layouts (incl. Czech programmers).
-VK_OEM_1 = 0xBA
+
+def _vk(key) -> int | None:
+    if isinstance(key, KeyCode) and key.vk is not None:
+        return int(key.vk)
+    return None
+
+
+def _is_toggle_key(key) -> bool:
+    """`;` or `` ` `` — Czech vs EN often same physical key."""
+    if not isinstance(key, KeyCode):
+        return False
+    if key.char in (";", "`"):
+        return True
+    vk = _vk(key)
+    return vk in (VK_OEM_1, VK_OEM_3)
+
+
+def _is_skill4_key(key) -> bool:
+    """Top-row 4 / Czech č."""
+    if not isinstance(key, KeyCode):
+        return False
+    if key.char in ("4", "č", "Č"):
+        return True
+    return _vk(key) == VK_4
 
 
 class MacroEngine:
-    """Thread-safe macro: F on start; halt-3 then F on stop; spam digit-row 3 while running."""
-
-    def __init__(self) -> None:
+    def __init__(self, cfg: EvadeConfig, on_log=None, on_state=None) -> None:
+        self.cfg = cfg
         self._running = False
         self._lock = threading.Lock()
-        self._stop_event = threading.Event()
+        self._stop = threading.Event()
         self._worker: threading.Thread | None = None
-        self._on_state_change = None  # optional callback(bool)
-
-    def set_state_callback(self, cb) -> None:
-        self._on_state_change = cb
+        self._on_log = on_log
+        self._on_state = on_state
+        self._last_bright = 0.0
+        self._last_ready: bool | None = None
 
     @property
     def running(self) -> bool:
         with self._lock:
             return self._running
+
+    def log(self, msg: str) -> None:
+        if self._on_log:
+            try:
+                self._on_log(msg)
+            except Exception:
+                pass
 
     def toggle(self) -> bool:
         if self.running:
@@ -74,130 +118,119 @@ class MacroEngine:
         with self._lock:
             if self._running:
                 return
-            self._stop_event.clear()
+            self._stop.clear()
             self._running = True
-
-        try:
-            # Hold-position is a toggle in-game — press F once, do not hold.
-            tap_f()
-            worker = threading.Thread(target=self._loop, name="macro-3", daemon=True)
-            with self._lock:
-                if not self._running:
-                    return
-                self._worker = worker
-            worker.start()
-        except Exception:
-            with self._lock:
-                self._running = False
-                self._stop_event.set()
-                self._worker = None
-            self._notify(False)
-            return
-
-        self._notify(True)
+            self._worker = threading.Thread(target=self._loop, name="spam-3", daemon=True)
+            self._worker.start()
+        self.log("START — spam 3/š")
+        if self._on_state:
+            self._on_state(True)
 
     def stop(self) -> None:
         with self._lock:
             if not self._running:
                 return
             self._running = False
-            self._stop_event.set()
+            self._stop.set()
             worker = self._worker
             self._worker = None
-
-        # (1) Stop sending 3 first.
-        if worker is not None and worker.is_alive() and worker is not threading.current_thread():
+        if worker and worker.is_alive() and worker is not threading.current_thread():
             worker.join(timeout=1.5)
-
-        # (2) Press F once (hold-position off).
-        try:
-            tap_f()
-        except Exception:
-            pass
-
-        # (3) End / notify stopped.
-        self._notify(False)
+        self.log("STOP")
+        if self._on_state:
+            self._on_state(False)
 
     def _loop(self) -> None:
-        while not self._stop_event.is_set():
-            # Top number-row 3 (VK_3) — never VK_NUMPAD3.
+        while not self._stop.is_set():
             try:
-                tap_digit_row_3()
+                tap_skill_3()
             except Exception:
                 pass
-            delay = random.uniform(MIN_INTERVAL_S, MAX_INTERVAL_S)
-            if self._stop_event.wait(delay):
+            if self._stop.wait(random.uniform(MIN_INTERVAL_S, MAX_INTERVAL_S)):
                 break
 
-    def _notify(self, running: bool) -> None:
-        cb = self._on_state_change
-        if cb is not None:
+    def sample_evade(self) -> tuple[bool | None, float, object | None, str]:
+        """Return (ready, brightness, pil_crop, source_label)."""
+        target = resolve_capture_target()
+        x, y, w, h = roi_to_pixels(target.width, target.height, self.cfg.roi)
+        img = grab_region_rgb(target.left + x, target.top + y, w, h)
+        if img is None:
+            return None, 0.0, None, target.source
+        ready, bright = is_evade_ready(img, self.cfg.threshold)
+        self._last_bright = bright
+        self._last_ready = ready
+        return ready, bright, img, target.source
+
+    def handle_skill4_intercept(self) -> None:
+        """Called when player presses 4/č while macro running (key suppressed)."""
+        ready, bright, _img, src = self.sample_evade()
+        if ready is None:
+            # Capture failed — fall back to skill
             try:
-                cb(running)
+                tap_skill_4()
+                self.log(f"4/č → skill (no capture/{src}) bright=?")
             except Exception:
-                pass
-
-
-def _is_semicolon_key(key) -> bool:
-    if not isinstance(key, KeyCode):
-        return False
-    if key.char == ";":
-        return True
-    if key.vk == VK_OEM_1:
-        return True
-    return False
+                self.log("4/č → skill FAILED")
+            return
+        if ready:
+            try:
+                tap_space()
+                self.log(f"4/č → SPACE evade READY ({bright:.0f}) [{src}]")
+            except Exception:
+                self.log("SPACE FAILED")
+        else:
+            try:
+                tap_skill_4()
+                self.log(f"4/č → skill CD ({bright:.0f}) [{src}]")
+            except Exception:
+                self.log("skill4 FAILED")
 
 
 class OverlayApp:
-    """Always-on-top Diablo-inspired overlay with toggle button."""
-
     def __init__(self) -> None:
-        self.engine = MacroEngine()
-        self._last_toggle_mono = 0.0
+        self.cfg = load_config()
+        self._last_toggle = 0.0
         self._toggle_pending = False
+        self._log: deque[str] = deque(maxlen=LOG_MAX)
+        self._preview_imgtk = None
+
+        self.engine = MacroEngine(self.cfg, on_log=self._queue_log, on_state=self._on_engine_state)
 
         self.root = tk.Tk()
         self.root.title("D4 · Dread Claws")
         self.root.configure(bg=BG)
         self.root.attributes("-topmost", True)
         self.root.resizable(False, False)
-        self.root.geometry("+40+80")
+        self.root.geometry("+40+60")
 
         self._build_ui()
-        self.engine.set_state_callback(self._on_engine_state)
-
-        # Press-only listener (not release) + debounce — avoids start→instant-stop.
-        self._hotkey_listener = keyboard.Listener(on_press=self._on_key_press)
-        self._hotkey_listener.start()
-
+        self._listener = keyboard.Listener(
+            on_press=self._on_press,
+            win32_event_filter=self._win32_filter,
+        )
+        self._listener.start()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(PREVIEW_MS, self._preview_tick)
 
     def _build_ui(self) -> None:
         outer = tk.Frame(self.root, bg=BORDER, padx=2, pady=2)
         outer.pack(fill="both", expand=True)
-
-        panel = tk.Frame(outer, bg=BG_PANEL, padx=14, pady=12)
+        panel = tk.Frame(outer, bg=BG_PANEL, padx=12, pady=10)
         panel.pack(fill="both", expand=True)
 
         title_font = tkfont.Font(family="Segoe UI", size=11, weight="bold")
-        body_font = tkfont.Font(family="Segoe UI", size=9)
-        btn_font = tkfont.Font(family="Segoe UI", size=12, weight="bold")
+        body = tkfont.Font(family="Segoe UI", size=9)
+        mono = tkfont.Font(family="Consolas", size=8)
+        btn_font = tkfont.Font(family="Segoe UI", size=11, weight="bold")
 
+        tk.Label(panel, text="DREAD CLAWS", fg=ACCENT_RUN, bg=BG_PANEL, font=title_font).pack(anchor="w")
         tk.Label(
             panel,
-            text="DREAD CLAWS",
-            fg=ACCENT_RUN,
-            bg=BG_PANEL,
-            font=title_font,
-        ).pack(anchor="w")
-
-        tk.Label(
-            panel,
-            text="Warlock macro · Diablo IV",
+            text="Warlock · spam 3/š · 4/č→evade/skill",
             fg=FG_DIM,
             bg=BG_PANEL,
-            font=body_font,
-        ).pack(anchor="w", pady=(0, 8))
+            font=body,
+        ).pack(anchor="w", pady=(0, 6))
 
         self.status_var = tk.StringVar(value="ZASTAVENO")
         self.status_label = tk.Label(
@@ -206,18 +239,16 @@ class OverlayApp:
             fg=FG_DIM,
             bg=BG,
             font=btn_font,
-            width=16,
-            pady=6,
-            relief="flat",
+            width=22,
+            pady=5,
             highlightthickness=1,
             highlightbackground=BORDER,
-            highlightcolor=BORDER,
         )
-        self.status_label.pack(fill="x", pady=(0, 10))
+        self.status_label.pack(fill="x", pady=(0, 6))
 
         self.toggle_btn = tk.Button(
             panel,
-            text="SPUSTIT  (;)",
+            text="SPUSTIT  (; / `)",
             command=self._button_toggle,
             bg=ACCENT_STOP,
             fg=FG,
@@ -225,71 +256,213 @@ class OverlayApp:
             activeforeground=FG,
             font=btn_font,
             relief="flat",
-            padx=10,
-            pady=8,
+            pady=6,
             cursor="hand2",
-            borderwidth=0,
-            highlightthickness=0,
         )
-        self.toggle_btn.pack(fill="x")
+        self.toggle_btn.pack(fill="x", pady=(0, 8))
 
-        tip = tk.Label(
+        # Evade preview
+        tk.Label(panel, text="Evade ROI (živý náhled)", fg=FG_DIM, bg=BG_PANEL, font=body).pack(anchor="w")
+        self.preview_label = tk.Label(panel, bg="#000000", width=18, height=5)
+        self.preview_label.pack(fill="x", pady=(2, 4))
+
+        self.evade_var = tk.StringVar(value="Evade: —")
+        self.evade_label = tk.Label(panel, textvariable=self.evade_var, fg=FG, bg=BG_PANEL, font=btn_font)
+        self.evade_label.pack(anchor="w")
+
+        self.meta_var = tk.StringVar(value="capture: —")
+        tk.Label(panel, textvariable=self.meta_var, fg=FG_DIM, bg=BG_PANEL, font=mono).pack(anchor="w")
+
+        # Threshold
+        thr_row = tk.Frame(panel, bg=BG_PANEL)
+        thr_row.pack(fill="x", pady=(6, 2))
+        tk.Label(thr_row, text="Práh jasu", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
+        self.thr_var = tk.DoubleVar(value=self.cfg.threshold)
+        self.thr_label = tk.Label(thr_row, text=f"{self.cfg.threshold:.0f}", fg=FG, bg=BG_PANEL, font=mono, width=4)
+        self.thr_label.pack(side="right")
+        tk.Scale(
             panel,
-            text="Start: F → spam 3 (horní řada)\nStop: halt 3 → F → end\nHotkey: ;  (globální)",
-            fg=FG_DIM,
+            from_=40,
+            to=200,
+            orient="horizontal",
+            variable=self.thr_var,
+            command=self._on_thr,
             bg=BG_PANEL,
-            font=body_font,
+            fg=FG_DIM,
+            highlightthickness=0,
+            troughcolor=BG,
+            length=220,
+            showvalue=0,
+        ).pack(fill="x")
+
+        # ROI nudge
+        nudge = tk.Frame(panel, bg=BG_PANEL)
+        nudge.pack(fill="x", pady=(4, 2))
+        tk.Label(nudge, text="ROI posun", fg=FG_DIM, bg=BG_PANEL, font=body).pack(side="left")
+        for text, dx, dy in (("←", -0.004, 0), ("→", 0.004, 0), ("↑", 0, -0.004), ("↓", 0, 0.004)):
+            tk.Button(
+                nudge,
+                text=text,
+                command=lambda x=dx, y=dy: self._nudge_roi(x, y),
+                bg=BG,
+                fg=FG,
+                relief="flat",
+                width=3,
+                cursor="hand2",
+            ).pack(side="right", padx=1)
+
+        tk.Button(
+            panel,
+            text="Uložit práh/ROI",
+            command=self._save_cfg,
+            bg=BG,
+            fg=FG_DIM,
+            relief="flat",
+            cursor="hand2",
+        ).pack(anchor="e", pady=(2, 6))
+
+        tk.Label(panel, text="Poslední klávesy", fg=FG_DIM, bg=BG_PANEL, font=body).pack(anchor="w")
+        self.log_var = tk.StringVar(value="(zatím nic)")
+        tk.Label(
+            panel,
+            textvariable=self.log_var,
+            fg=FG,
+            bg=BG,
+            font=mono,
             justify="left",
+            anchor="nw",
+            width=36,
+            height=6,
+        ).pack(fill="x")
+
+        tip = (
+            "Toggle: ; nebo `\n"
+            "Běh: spam 3/š\n"
+            "4/č: evade READY→Space, CD→skill"
         )
-        tip.pack(anchor="w", pady=(10, 0))
+        tk.Label(panel, text=tip, fg=FG_DIM, bg=BG_PANEL, font=body, justify="left").pack(anchor="w", pady=(8, 0))
 
-    def _on_key_press(self, key) -> None:
-        if not _is_semicolon_key(key):
-            return
-        now = time.monotonic()
-        if now - self._last_toggle_mono < TOGGLE_DEBOUNCE_S:
-            return
-        if self._toggle_pending:
-            return
-        self._last_toggle_mono = now
-        self._toggle_pending = True
-        # Hop to Tk; settle so ; / Shift are released before injecting keys.
+    def _on_thr(self, _v=None) -> None:
+        self.cfg.threshold = float(self.thr_var.get())
+        self.thr_label.configure(text=f"{self.cfg.threshold:.0f}")
+
+    def _nudge_roi(self, dx: float, dy: float) -> None:
+        r = self.cfg.roi
+        self.cfg.roi = RoiNorm(r.left + dx, r.top + dy, r.width, r.height).clamp()
+
+    def _save_cfg(self) -> None:
+        self.cfg.threshold = float(self.thr_var.get())
+        save_config(self.cfg)
+        self._queue_log("config uložen")
+
+    def _queue_log(self, msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        self._log.appendleft(f"{ts} {msg}")
         try:
-            self.root.after(HOTKEY_SETTLE_MS, self._hotkey_toggle_apply)
+            self.root.after(0, self._flush_log)
         except Exception:
-            self._toggle_pending = False
+            pass
 
-    def _hotkey_toggle_apply(self) -> None:
-        self._toggle_pending = False
-        self.engine.toggle()
-
-    def _button_toggle(self) -> None:
-        now = time.monotonic()
-        if now - self._last_toggle_mono < TOGGLE_DEBOUNCE_S:
-            return
-        self._last_toggle_mono = now
-        self.engine.toggle()
+    def _flush_log(self) -> None:
+        self.log_var.set("\n".join(self._log) if self._log else "(zatím nic)")
 
     def _on_engine_state(self, running: bool) -> None:
         def apply() -> None:
             if running:
                 self.status_var.set("BĚŽÍ")
                 self.status_label.configure(fg=ACCENT_RUN, highlightbackground=ACCENT_RUN)
-                self.toggle_btn.configure(text="ZASTAVIT  (;)", bg=ACCENT_RUN, activebackground=GLOW)
+                self.toggle_btn.configure(text="ZASTAVIT  (; / `)", bg=ACCENT_RUN, activebackground=GLOW)
             else:
                 self.status_var.set("ZASTAVENO")
                 self.status_label.configure(fg=FG_DIM, highlightbackground=BORDER)
-                self.toggle_btn.configure(text="SPUSTIT  (;)", bg=ACCENT_STOP, activebackground="#6e9448")
+                self.toggle_btn.configure(text="SPUSTIT  (; / `)", bg=ACCENT_STOP, activebackground="#6e9448")
 
         try:
             self.root.after(0, apply)
         except Exception:
             pass
 
+    def _win32_filter(self, msg, data):
+        """Suppress physical 4 while macro runs so we can choose Space vs skill."""
+        # WM_KEYDOWN=0x0100, WM_SYSKEYDOWN=0x0104
+        try:
+            if msg in (0x0100, 0x0104) and self.engine.running and int(data.vkCode) == VK_4:
+                self._listener.suppress_event()
+        except Exception:
+            pass
+        return True
+
+    def _on_press(self, key) -> None:
+        if _is_toggle_key(key):
+            now = time.monotonic()
+            if now - self._last_toggle < TOGGLE_DEBOUNCE_S or self._toggle_pending:
+                return
+            self._last_toggle = now
+            self._toggle_pending = True
+            try:
+                self.root.after(40, self._hotkey_apply)
+            except Exception:
+                self._toggle_pending = False
+            return
+
+        if self.engine.running and _is_skill4_key(key):
+            # Handled on listener thread; capture+inject quickly
+            try:
+                self.engine.handle_skill4_intercept()
+            except Exception:
+                pass
+
+    def _hotkey_apply(self) -> None:
+        self._toggle_pending = False
+        self.engine.toggle()
+
+    def _button_toggle(self) -> None:
+        now = time.monotonic()
+        if now - self._last_toggle < TOGGLE_DEBOUNCE_S:
+            return
+        self._last_toggle = now
+        self.engine.toggle()
+
+    def _preview_tick(self) -> None:
+        try:
+            ready, bright, img, src = self.engine.sample_evade()
+            target = resolve_capture_target()
+            x, y, w, h = roi_to_pixels(target.width, target.height, self.cfg.roi)
+            self.meta_var.set(
+                f"{src} client {target.width}x{target.height}  ROI {x},{y} {w}x{h}  Y={bright:.0f}"
+            )
+            if ready is None:
+                self.evade_var.set("Evade: ? (není capture)")
+                self.evade_label.configure(fg=FG_DIM)
+            elif ready:
+                self.evade_var.set(f"Evade: READY  ({bright:.0f})")
+                self.evade_label.configure(fg=READY_FG)
+            else:
+                self.evade_var.set(f"Evade: CD  ({bright:.0f})")
+                self.evade_label.configure(fg=CD_FG)
+
+            if img is not None:
+                # Upscale for visibility
+                try:
+                    from PIL import ImageTk
+
+                    show = img.resize((max(72, img.width * 4), max(72, img.height * 4)))
+                    self._preview_imgtk = ImageTk.PhotoImage(show)
+                    self.preview_label.configure(image=self._preview_imgtk, width=show.width, height=show.height)
+                except Exception:
+                    pass
+        except Exception:
+            self.evade_var.set("Evade: chyba")
+        finally:
+            try:
+                self.root.after(PREVIEW_MS, self._preview_tick)
+            except Exception:
+                pass
+
     def _on_close(self) -> None:
         self.engine.stop()
         try:
-            self._hotkey_listener.stop()
+            self._listener.stop()
         except Exception:
             pass
         self.root.destroy()
