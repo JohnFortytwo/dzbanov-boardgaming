@@ -13,6 +13,7 @@ function supabaseHostname() {
 const supabaseHost = supabaseHostname();
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["192.168.1.238", "PC-42"],
   images: {
     remotePatterns: [
       {
