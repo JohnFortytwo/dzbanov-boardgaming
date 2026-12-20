@@ -243,23 +243,11 @@ export function StatsDashboard({ source }: { source: StatsSource }) {
         naposledy uloženou hru ze statistik.
       </p>
       {ancientCount > 0 ? (
-        <label className="mt-4 flex max-w-3xl cursor-pointer items-start gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm leading-6 text-zinc-300">
-          <input
-            type="checkbox"
-            checked={includeAncient}
-            onChange={(event) => setIncludeAncient(event.target.checked)}
-            className="mt-1 h-4 w-4 rounded border-white/20 bg-zinc-950 text-emerald-400 focus:ring-emerald-400/70"
-          />
-          <span>
-            Započítat pradávné hry
-            <span className="mt-1 block text-zinc-500">
-              {integerFormat.format(ancientCount)} partií před podrobnými záznamy. Známá je jen
-              obtížnost, výhra nebo prohra a mód klasika. Nemají datum, hráče, role ani nemoci,
-              proto vstupují jen do počtu her, výher, úspěšnosti a rozpadu podle obtížnosti.
-              Výchozí stav je zapnuto.
-            </span>
-          </span>
-        </label>
+        <AncientGamesToggle
+          enabled={includeAncient}
+          onChange={setIncludeAncient}
+          ancientCount={ancientCount}
+        />
       ) : null}
 
       {headline.games === 0 && source.games.length === 0 ? (
@@ -709,6 +697,91 @@ export function StatsDashboard({ source }: { source: StatsSource }) {
         </div>
       )}
     </main>
+  );
+}
+
+function AncientGamesToggle({
+  enabled,
+  onChange,
+  ancientCount,
+}: {
+  enabled: boolean;
+  onChange: (value: boolean) => void;
+  ancientCount: number;
+}) {
+  const [helpOpen, setHelpOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const helpId = "ancient-games-help";
+
+  useEffect(() => {
+    if (!helpOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setHelpOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setHelpOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [helpOpen]);
+
+  return (
+    <div ref={rootRef} className="relative mt-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-labelledby="ancient-games-label"
+          onClick={() => onChange(!enabled)}
+          className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70 ${
+            enabled
+              ? "border-emerald-400/70 bg-emerald-500"
+              : "border-white/15 bg-zinc-700"
+          }`}
+        >
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left] duration-200 ${
+              enabled ? "left-[1.375rem]" : "left-0.5"
+            }`}
+          />
+        </button>
+        <button
+          type="button"
+          id="ancient-games-label"
+          onClick={() => onChange(!enabled)}
+          className="text-sm text-zinc-200"
+        >
+          Pradávné hry
+        </button>
+        <button
+          type="button"
+          aria-label="Vysvětlení pradávných her"
+          aria-expanded={helpOpen}
+          aria-controls={helpId}
+          onClick={() => setHelpOpen((current) => !current)}
+          className="inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/20 text-xs font-semibold leading-none text-zinc-300 transition hover:border-white/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/70"
+        >
+          ?
+        </button>
+      </div>
+      {helpOpen ? (
+        <p
+          id={helpId}
+          className="mt-2 max-w-3xl rounded-2xl border border-white/10 bg-white/5 px-3 py-2 text-sm leading-6 text-zinc-400"
+        >
+          {integerFormat.format(ancientCount)} partií před podrobnými záznamy. Známá je jen
+          obtížnost, výhra nebo prohra a mód klasika. Nemají datum, hráče, role ani nemoci,
+          proto vstupují jen do počtu her, výher, úspěšnosti a rozpadu podle obtížnosti.
+          Výchozí stav je zapnuto.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
