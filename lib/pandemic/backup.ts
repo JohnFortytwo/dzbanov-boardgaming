@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadAccountLabels } from "@/lib/pandemic/accounts";
 import { sortDiseaseStates } from "@/lib/pandemic/disease-states";
-import { foldCode } from "@/lib/pandemic/drafts";
+import { canonicalRoleCode, foldCode, unifyCatalogRoles } from "@/lib/pandemic/drafts";
 import { deriveStoredRoleChanges } from "@/lib/pandemic/role-changes";
 
 type CodeName = {
@@ -186,7 +186,7 @@ export async function loadPandemicBackup(): Promise<BackupSource> {
         {
           game_id: gameId,
           player_id: playerId,
-          role_code: roleCode,
+          role_code: canonicalRoleCode(roleCode),
           player_order: asOrder(row.player_order),
         },
       ];
@@ -201,7 +201,7 @@ export async function loadPandemicBackup(): Promise<BackupSource> {
           {
             game_id: gameId,
             player_id: playerId,
-            to_role_code: toRole,
+            to_role_code: canonicalRoleCode(toRole),
             change_order: asOrder(row.change_order),
           },
         ];
@@ -213,7 +213,7 @@ export async function loadPandemicBackup(): Promise<BackupSource> {
           {
             game_id: gameId,
             player_id: asString(row.player_id),
-            role_code: asString(row.role_code),
+            role_code: canonicalRoleCode(asString(row.role_code)),
           },
         ];
       }),
@@ -224,7 +224,7 @@ export async function loadPandemicBackup(): Promise<BackupSource> {
       if (!id || !name) return [];
       return [{ id, name }];
     }),
-    roles,
+    roles: unifyCatalogRoles(roles),
     results,
     difficulties,
     modes,

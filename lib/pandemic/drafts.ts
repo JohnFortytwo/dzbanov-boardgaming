@@ -145,12 +145,33 @@ export function foldCode(value: string) {
     .trim();
 }
 
+export const HIDDEN_ROLE_PREFIX = "~";
+
+export const CONTAK_ROLE_CODE = "cont";
+export const CONTAK_ROLE_NAME = "Konťák";
+export const ANALYST_ROLE_CODE = "anal";
+export const ANALYST_ROLE_NAME = "Analytik";
+
+const CONTAK_ROLE_FOLDS = new Set([
+  "plan",
+  "planovac",
+  "cont",
+  "kontak",
+  "kontakt",
+]);
+
 const ROLE_ALIAS_TO_CODE: Record<string, string> = {
   dis: "disp",
   med: "med",
   ved: "věd",
   vyz: "výzk",
-  plan: "plán",
+  plan: CONTAK_ROLE_CODE,
+  planovac: CONTAK_ROLE_CODE,
+  cont: CONTAK_ROLE_CODE,
+  kontak: CONTAK_ROLE_CODE,
+  kontakt: CONTAK_ROLE_CODE,
+  anal: ANALYST_ROLE_CODE,
+  analytik: ANALYST_ROLE_CODE,
   oper: "oper",
   pilot: "pilot",
   arch: "arch",
@@ -255,12 +276,84 @@ export function matchCatalogCode(
   return raw.trim();
 }
 
-export function roleCodeFromName(name: string) {
-  const trimmed = name.trim();
-  return ROLE_ALIAS_TO_CODE[foldCode(trimmed)] ?? trimmed.toLocaleLowerCase("cs");
+export function isContakRole(code: string | null | undefined, name?: string | null) {
+  return [code, name].some((value) => {
+    if (!value) return false;
+    const visible = value.startsWith(HIDDEN_ROLE_PREFIX) ? value.slice(HIDDEN_ROLE_PREFIX.length) : value;
+    return CONTAK_ROLE_FOLDS.has(foldCode(visible));
+  });
 }
 
-export const HIDDEN_ROLE_PREFIX = "~";
+export function isAnalystRole(code: string | null | undefined, name?: string | null) {
+  return [code, name].some((value) => {
+    if (!value) return false;
+    const visible = value.startsWith(HIDDEN_ROLE_PREFIX) ? value.slice(HIDDEN_ROLE_PREFIX.length) : value;
+    const folded = foldCode(visible);
+    return folded === "anal" || folded === "analytik";
+  });
+}
+
+export function canonicalRoleCode(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const trimmed = code.trim();
+  if (!trimmed) return null;
+  const hidden = trimmed.startsWith(HIDDEN_ROLE_PREFIX);
+  const visible = hidden ? trimmed.slice(HIDDEN_ROLE_PREFIX.length) : trimmed;
+  if (isContakRole(visible)) {
+    return hidden ? `${HIDDEN_ROLE_PREFIX}${CONTAK_ROLE_CODE}` : CONTAK_ROLE_CODE;
+  }
+  if (isAnalystRole(visible)) {
+    return hidden ? `${HIDDEN_ROLE_PREFIX}${ANALYST_ROLE_CODE}` : ANALYST_ROLE_CODE;
+  }
+  return trimmed;
+}
+
+export function unifyCatalogRoles(roles: CodeLabel[]): CodeLabel[] {
+  const unified: CodeLabel[] = [];
+  let sawContak = false;
+  let sawAnalyst = false;
+
+  for (const role of roles) {
+    if (isHiddenRoleCode(role.code)) {
+      const canonical = canonicalRoleCode(role.code) ?? role.code;
+      unified.push({
+        code: canonical,
+        name_cs: isContakRole(canonical, role.name_cs)
+          ? CONTAK_ROLE_NAME
+          : isAnalystRole(canonical, role.name_cs)
+            ? ANALYST_ROLE_NAME
+            : role.name_cs,
+      });
+      continue;
+    }
+    if (isContakRole(role.code, role.name_cs)) {
+      sawContak = true;
+      continue;
+    }
+    if (isAnalystRole(role.code, role.name_cs)) {
+      sawAnalyst = true;
+      unified.push({ code: ANALYST_ROLE_CODE, name_cs: ANALYST_ROLE_NAME });
+      continue;
+    }
+    unified.push(role);
+  }
+
+  if (sawContak || roles.length > 0) {
+    unified.push({ code: CONTAK_ROLE_CODE, name_cs: CONTAK_ROLE_NAME });
+  }
+  if (!sawAnalyst && roles.some((role) => isAnalystRole(role.code, role.name_cs))) {
+    unified.push({ code: ANALYST_ROLE_CODE, name_cs: ANALYST_ROLE_NAME });
+  }
+
+  return [...new Map(unified.map((role) => [role.code, role])).values()];
+}
+
+export function roleCodeFromName(name: string) {
+  const trimmed = name.trim();
+  const canonical = canonicalRoleCode(trimmed);
+  if (canonical && (isContakRole(canonical) || isAnalystRole(canonical))) return canonical;
+  return ROLE_ALIAS_TO_CODE[foldCode(trimmed)] ?? trimmed.toLocaleLowerCase("cs");
+}
 
 export function hiddenRoleCode(name: string) {
   return `${HIDDEN_ROLE_PREFIX}${roleCodeFromName(name)}`;
@@ -335,7 +428,7 @@ export function matchRoleCode(raw: string | null, roles: CodeLabel[]): string | 
     if (byName) return byName.code;
   }
 
-  return alias ?? trimmed;
+  return canonicalRoleCode(alias ?? trimmed);
 }
 
 function splitRoleChain(raw: string): string[] | null {
@@ -415,7 +508,7 @@ export function presentDraft(data: DraftData, catalogs: PandemicCatalogs): Draft
     player_order: index + 1,
     matched_player_id:
       player.matched_player_id ?? matchPlayerId(player.raw_name, catalogs.players),
-    role_code: presentPlayerRole(player.role_code, catalogs.roles),
+    role_code: canonicalRoleCode(presentPlayerRole(player.role_code, catalogs.roles)),
   }));
   const matchedPlayers = sourcePlayers.map((player) => ({
     ...player,
@@ -450,7 +543,7 @@ export function presentDraft(data: DraftData, catalogs: PandemicCatalogs): Draft
       players,
       sourceChanges.map((change) => ({
         ...change,
-        to_role_code: matchRoleCode(change.to_role_code, catalogs.roles),
+        to_role_code: canonicalRoleCode(matchRoleCode(change.to_role_code, catalogs.roles)),
       })),
     ),
   };
@@ -577,10 +670,19 @@ export function prepareDraft(value: DraftData): {
   const draft: DraftData = {
     ...value,
     note: value.note?.trim() || null,
-    players,
+    players: players.map((player) => ({
+      ...player,
+      role_code: canonicalRoleCode(player.role_code),
+    })),
     role_changes: deriveDraftRoleChanges(
       players,
-      value.role_changes.filter((change) => change.matched_player_id || change.to_role_code),
+      value.role_changes
+        .filter((change) => change.matched_player_id || change.to_role_code)
+        .map((change) => ({
+          ...change,
+          from_role_code: canonicalRoleCode(change.from_role_code),
+          to_role_code: canonicalRoleCode(change.to_role_code),
+        })),
     ),
   };
 

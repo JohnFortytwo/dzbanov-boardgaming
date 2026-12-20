@@ -19,6 +19,7 @@ import {
   emptyDraftData,
   emptyPlayer,
   foldCode,
+  isAnalystRole,
   modeAllowsPurple,
   modeAllowsVirulentStrain,
   prepareDraft,
@@ -144,7 +145,7 @@ export function NewGameForm({ catalogs: initialCatalogs }: { catalogs: PandemicC
   const [catalogs, setCatalogs] = useState(() => ({
     ...initialCatalogs,
     players: sortPlayers(initialCatalogs.players),
-    roles: sortRoles(initialCatalogs.roles),
+    roles: sortRoles(initialCatalogs.roles.filter((role) => !isAnalystRole(role.code, role.name_cs))),
   }));
   const [form, setForm] = useState<DraftData>(freshForm);
   const [diseaseAuto, setDiseaseAuto] = useState<DiseaseAutoFill>({});
@@ -200,7 +201,11 @@ export function NewGameForm({ catalogs: initialCatalogs }: { catalogs: PandemicC
     }
     setCatalogs((current) => ({
       ...current,
-      roles: sortRoles([...current.roles.filter((item) => item.code !== role.code), role]),
+      roles: sortRoles(
+        [...current.roles.filter((item) => item.code !== role.code), role].filter(
+          (item) => !isAnalystRole(item.code, item.name_cs),
+        ),
+      ),
     }));
   }
 

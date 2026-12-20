@@ -3,6 +3,15 @@ import { connection } from "next/server";
 import { loadAccountLabels } from "@/lib/pandemic/accounts";
 import { deriveStoredRoleChanges } from "@/lib/pandemic/role-changes";
 import {
+  ANALYST_ROLE_CODE,
+  ANALYST_ROLE_NAME,
+  CONTAK_ROLE_CODE,
+  CONTAK_ROLE_NAME,
+  canonicalRoleCode,
+  unifyCatalogRoles,
+} from "@/lib/pandemic/drafts";
+import {
+  type AncientTotal,
   type CodeName,
   type StatsGame,
   type StatsRoleChange,
@@ -57,10 +66,38 @@ function asString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+function asCount(value: unknown): number {
+  const count = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(count) && count > 0 ? Math.trunc(count) : 0;
+}
+
+async function fetchAncientTotals(): Promise<AncientTotal[]> {
+  try {
+    const rows = await fetchAll<Record<string, unknown>>(
+      "pandemic_ancient_totals",
+      "difficulty_code, game_mode_code, wins, losses",
+    );
+    return rows.flatMap((row) => {
+      const difficulty = asString(row.difficulty_code);
+      if (!difficulty) return [];
+      return [
+        {
+          difficulty_code: difficulty,
+          game_mode_code: asString(row.game_mode_code) ?? "Klasika",
+          wins: asCount(row.wins),
+          losses: asCount(row.losses),
+        },
+      ];
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function loadPandemicStats() {
   await connection();
 
-  const [gameRows, seatRows, changeRows, playerRows, roles, modes, difficulties, results, diseaseStates, strainColors, accounts] =
+  const [gameRows, seatRows, changeRows, playerRows, roles, modes, difficulties, results, diseaseStates, strainColors, accounts, ancient] =
     await Promise.all([
       fetchAll<Record<string, unknown>>(
         "pandemic_games",
@@ -82,6 +119,7 @@ export async function loadPandemicStats() {
       fetchCodes("disease_states"),
       fetchCodes("virulent_strain_colors"),
       loadAccountLabels(),
+      fetchAncientTotals(),
     ]);
 
   const games: StatsGame[] = gameRows.flatMap((row) => {
@@ -116,7 +154,7 @@ export async function loadPandemicStats() {
       {
         game_id: gameId,
         player_id: asString(row.player_id),
-        role_code: asString(row.role_code),
+        role_code: canonicalRoleCode(asString(row.role_code)),
         player_order: Number.isFinite(order) ? order : 0,
       },
     ];
@@ -131,7 +169,7 @@ export async function loadPandemicStats() {
         {
           game_id: gameId,
           player_id: asString(row.player_id),
-          to_role_code: asString(row.to_role_code),
+          to_role_code: canonicalRoleCode(asString(row.to_role_code)),
           change_order: Number.isFinite(order) ? order : 0,
         },
       ];
@@ -151,13 +189,20 @@ export async function loadPandemicStats() {
     seats,
     roleChanges,
     players,
-    roles,
+    roles: unifyCatalogRoles(roles).map((role) =>
+      role.code === CONTAK_ROLE_CODE
+        ? { code: CONTAK_ROLE_CODE, name_cs: CONTAK_ROLE_NAME }
+        : role.code === ANALYST_ROLE_CODE
+          ? { code: ANALYST_ROLE_CODE, name_cs: ANALYST_ROLE_NAME }
+          : role,
+    ),
     modes,
     difficulties,
     results,
     diseaseStates,
     strainColors,
     accounts: [...accounts.entries()].map(([code, name_cs]) => ({ code, name_cs })),
+    ancient,
   };
 
   return source;

@@ -1,7 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { loadAccountLabels } from "@/lib/pandemic/accounts";
 import { loadPandemicCatalogs } from "@/lib/pandemic/catalogs";
-import { foldCode } from "@/lib/pandemic/drafts";
+import { canonicalRoleCode, foldCode } from "@/lib/pandemic/drafts";
 import { deriveStoredRoleChanges } from "@/lib/pandemic/role-changes";
 import {
   describeRecentGame,
@@ -111,14 +111,14 @@ export async function loadLatestValidGame(): Promise<RecentGame | null> {
   const seats: StatsSeat[] = (seatResult.data ?? []).map((row) => ({
     game_id: game.id,
     player_id: asString(row.player_id),
-    role_code: asString(row.role_code),
+    role_code: canonicalRoleCode(asString(row.role_code)),
     player_order: asOrder(row.player_order),
   }));
   const changes: StatsRoleChange[] = deriveStoredRoleChanges(
     (changeResult.data ?? []).map((row) => ({
       game_id: game.id,
       player_id: asString(row.player_id),
-      to_role_code: asString(row.to_role_code),
+      to_role_code: canonicalRoleCode(asString(row.to_role_code)),
       change_order: asOrder(row.change_order),
     })),
     seats,
