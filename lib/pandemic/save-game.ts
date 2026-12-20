@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import type { DraftData } from "@/lib/pandemic/drafts";
+import { canonicalRoleCode, type DraftData } from "@/lib/pandemic/drafts";
 
 export const SCAN_GAME_SOURCE = "PDF_scan_confirmed";
 export const LIVE_GAME_SOURCE = "live";
@@ -46,7 +46,7 @@ export async function savePandemicGame(
     draft.players.map((player) => ({
       game_id: gameId,
       player_id: player.matched_player_id,
-      role_code: player.role_code,
+      role_code: canonicalRoleCode(player.role_code),
       player_order: player.player_order,
     })),
   );
@@ -61,7 +61,7 @@ export async function savePandemicGame(
       draft.role_changes.map((change) => ({
         game_id: gameId,
         player_id: change.matched_player_id,
-        to_role_code: change.to_role_code,
+        to_role_code: canonicalRoleCode(change.to_role_code),
         change_order: change.change_order,
       })),
     );

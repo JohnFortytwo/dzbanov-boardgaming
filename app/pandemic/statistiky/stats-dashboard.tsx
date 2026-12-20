@@ -8,6 +8,7 @@ import {
   DEFAULT_STATS_RANGE,
   RECENT_GAME_OPTIONS,
   STATS_RANGE_OPTIONS,
+  ancientGameCount,
   buildHighlights,
   buildPandemicStats,
   buildTimeline,
@@ -15,6 +16,7 @@ import {
   latestPlayedDay,
   listNotedGames,
   meetupDays,
+  rangeIncludesAncientPeriod,
   selectStatsWindow,
   summarizeCrews,
   summarizePlayers,
@@ -135,8 +137,13 @@ export function StatsDashboard({ source }: { source: StatsSource }) {
   const [timelineMetric, setTimelineMetric] = useState<"games" | "rate">("games");
   const [showAllNotes, setShowAllNotes] = useState(false);
   const [noteOrder, setNoteOrder] = useState<string[] | null>(null);
+  const [includeAncient, setIncludeAncient] = useState(true);
+  const ancientCount = ancientGameCount(source);
 
-  const headline = useMemo(() => buildPandemicStats(source), [source]);
+  const headline = useMemo(
+    () => buildPandemicStats(source, { includeAncient }),
+    [source, includeAncient],
+  );
   const range: StatsRange =
     customCount != null ? { kind: "count", count: customCount } : { kind: "preset", id: presetId };
   const windowed = useMemo(
@@ -147,7 +154,19 @@ export function StatsDashboard({ source }: { source: StatsSource }) {
       ),
     [source, presetId, customCount],
   );
-  const stats = useMemo(() => buildPandemicStats(windowed, { recentLimit: 0 }), [windowed]);
+  const stats = useMemo(
+    () =>
+      buildPandemicStats(windowed, {
+        recentLimit: 0,
+        includeAncient:
+          includeAncient &&
+          rangeIncludesAncientPeriod(
+            source,
+            customCount != null ? { kind: "count", count: customCount } : { kind: "preset", id: presetId },
+          ),
+      }),
+    [windowed, includeAncient, source, customCount, presetId],
+  );
   const playerCountChoices = useMemo(() => seatCounts(windowed), [windowed]);
   const roleRows = useMemo(
     () => orderRoles(summarizeRoles(filterStatsSource(windowed, roleFilter), roleLens), roleSort),
@@ -211,7 +230,7 @@ export function StatsDashboard({ source }: { source: StatsSource }) {
               : "Zatím bez dat"}
           </p>
           <div className="flex flex-wrap items-start justify-end gap-2">
-            <VoidLatestGame enabled={headline.games > 0} />
+            <VoidLatestGame enabled={source.games.length > 0} />
             <BackupDownload />
           </div>
         </div>
@@ -223,8 +242,27 @@ export function StatsDashboard({ source }: { source: StatsSource }) {
         uloží všechny partie, včetně neplatných. Smazat poslední partii vyřadí
         naposledy uloženou hru ze statistik.
       </p>
+      {ancientCount > 0 ? (
+        <label className="mt-4 flex max-w-3xl cursor-pointer items-start gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm leading-6 text-zinc-300">
+          <input
+            type="checkbox"
+            checked={includeAncient}
+            onChange={(event) => setIncludeAncient(event.target.checked)}
+            className="mt-1 h-4 w-4 rounded border-white/20 bg-zinc-950 text-emerald-400 focus:ring-emerald-400/70"
+          />
+          <span>
+            Započítat pradávné hry
+            <span className="mt-1 block text-zinc-500">
+              {integerFormat.format(ancientCount)} partií před podrobnými záznamy. Známá je jen
+              obtížnost, výhra nebo prohra a mód klasika. Nemají datum, hráče, role ani nemoci,
+              proto vstupují jen do počtu her, výher, úspěšnosti a rozpadu podle obtížnosti.
+              Výchozí stav je zapnuto.
+            </span>
+          </span>
+        </label>
+      ) : null}
 
-      {headline.games === 0 ? (
+      {headline.games === 0 && source.games.length === 0 ? (
         <article className="mt-8 rounded-3xl border border-white/10 bg-white/5 p-8 text-sm leading-6 text-zinc-400">
           V databázi zatím není žádná platná partie.
         </article>

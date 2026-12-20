@@ -1,5 +1,9 @@
 import { DISEASE_STATE_ORDER } from "@/lib/pandemic/disease-states";
-import { foldCode, modeAllowsVirulentStrain } from "@/lib/pandemic/drafts";
+import {
+  canonicalRoleCode,
+  foldCode,
+  modeAllowsVirulentStrain,
+} from "@/lib/pandemic/drafts";
 
 export type CodeName = {
   code: string;
@@ -38,6 +42,13 @@ export type StatsRoleChange = {
   change_order: number;
 };
 
+export type AncientTotal = {
+  difficulty_code: string;
+  game_mode_code: string;
+  wins: number;
+  losses: number;
+};
+
 export type StatsSource = {
   games: StatsGame[];
   seats: StatsSeat[];
@@ -50,6 +61,7 @@ export type StatsSource = {
   diseaseStates: CodeName[];
   strainColors: CodeName[];
   accounts: CodeName[];
+  ancient: AncientTotal[];
 };
 
 export type CountRow = {
@@ -354,10 +366,79 @@ function sourceWithGames(source: StatsSource, games: StatsGame[]): StatsSource {
   const ids = new Set(games.map((game) => game.id));
   return {
     ...source,
+    ancient: source.ancient ?? [],
     games,
     seats: source.seats.filter((seat) => ids.has(seat.game_id)),
     roleChanges: source.roleChanges.filter((change) => ids.has(change.game_id)),
   };
+}
+
+export function ancientGameCount(source: StatsSource) {
+  return (source.ancient ?? []).reduce((sum, row) => sum + row.wins + row.losses, 0);
+}
+
+export function rangeIncludesAncientPeriod(source: StatsSource, range: StatsRange) {
+  const ancient = ancientGameCount(source);
+  if (ancient <= 0) return false;
+  if (range.kind === "preset" && range.id === "all") return true;
+  const limit =
+    range.kind === "count"
+      ? range.count
+      : range.id === "1000" || range.id === "500" || range.id === "100"
+        ? Number(range.id)
+        : null;
+  if (limit == null) return false;
+  return limit >= source.games.length + ancient;
+}
+
+function catalogKey(catalog: CodeName[], folded: string, fallback: string) {
+  return (
+    catalog.find((row) => foldCode(row.code) === folded || foldCode(row.name_cs) === folded)?.code ??
+    fallback
+  );
+}
+
+function existingFoldedKey(
+  values: (string | null)[],
+  catalog: CodeName[],
+  folded: string,
+  fallback: string,
+) {
+  const fromGames = values.find((value) => value && foldCode(value) === folded);
+  if (fromGames) return fromGames;
+  return catalogKey(catalog, folded, fallback);
+}
+
+function ancientContribution(
+  source: StatsSource,
+  filter?: { mode?: string | null; difficulty?: string | null },
+) {
+  const empty = { games: 0, wins: 0, byDifficulty: new Map<string, { games: number; wins: number }>() };
+  const mode = filter?.mode || null;
+  const difficulty = filter?.difficulty || null;
+  if (mode && foldCode(mode) !== "klasika") return empty;
+
+  const byDifficulty = new Map<string, { games: number; wins: number }>();
+  let games = 0;
+  let wins = 0;
+  for (const row of source.ancient ?? []) {
+    if (foldCode(row.game_mode_code || "klasika") !== "klasika") continue;
+    if (difficulty && foldCode(row.difficulty_code) !== foldCode(difficulty)) continue;
+    const key = existingFoldedKey(
+      source.games.map((game) => game.difficulty_code),
+      source.difficulties,
+      foldCode(row.difficulty_code),
+      row.difficulty_code,
+    );
+    const current = byDifficulty.get(key) ?? { games: 0, wins: 0 };
+    const rowGames = row.wins + row.losses;
+    current.games += rowGames;
+    current.wins += row.wins;
+    byDifficulty.set(key, current);
+    games += rowGames;
+    wins += row.wins;
+  }
+  return { games, wins, byDifficulty };
 }
 
 export function windowSource(source: StatsSource, limit: number | null): StatsSource {
@@ -427,6 +508,35 @@ function collectKeys(values: (string | null)[], catalog: CodeName[], order: stri
     if (row.code) keys.add(row.code);
   }
   return [...keys].sort(byPreferred(order));
+}
+
+function matchAncientDifficulty(
+  byDifficulty: Map<string, { games: number; wins: number }>,
+  row: { key: string; label: string },
+) {
+  for (const [key, value] of byDifficulty) {
+    if (foldCode(key) === foldCode(row.key) || foldCode(key) === foldCode(row.label)) return value;
+  }
+  return null;
+}
+
+function withAncientCounts(
+  rows: CountRow[],
+  whole: number,
+  extraFor: (row: CountRow) => { games: number; wins: number } | null,
+): CountRow[] {
+  return rows.map((row) => {
+    const extra = extraFor(row);
+    const games = row.games + (extra?.games ?? 0);
+    const wins = row.wins + (extra?.wins ?? 0);
+    return {
+      ...row,
+      games,
+      wins,
+      share: share(games, whole),
+      winRate: share(wins, games),
+    };
+  });
 }
 
 function countRows(
@@ -594,12 +704,17 @@ function notedGameSummary(game: RecentGame) {
 
 export function buildPandemicStats(
   source: StatsSource,
-  options?: { recentLimit?: number },
+  options?: { recentLimit?: number; includeAncient?: boolean },
 ): PandemicStats {
   const recentLimit = options?.recentLimit ?? MAX_RECENT_GAMES;
   const games = source.games;
-  const gameCount = games.length;
-  const wins = games.filter((game) => isWin(game.result_code)).length;
+  const detailedCount = games.length;
+  const detailedWins = games.filter((game) => isWin(game.result_code)).length;
+  const ancient = options?.includeAncient
+    ? ancientContribution(source)
+    : { games: 0, wins: 0, byDifficulty: new Map<string, { games: number; wins: number }>() };
+  const gameCount = detailedCount + ancient.games;
+  const wins = detailedWins + ancient.wins;
   const modeLabel = labelMap(source.modes);
   const difficultyLabel = labelMap(source.difficulties);
   const resultLabel = labelMap(source.results);
@@ -624,12 +739,27 @@ export function buildPandemicStats(
   }
 
   const modeKeys = collectKeys(
-    games.map((game) => game.game_mode_code),
+    [
+      ...games.map((game) => game.game_mode_code),
+      ...(ancient.games > 0
+        ? [existingFoldedKey(games.map((game) => game.game_mode_code), source.modes, "klasika", "Klasika")]
+        : []),
+    ],
     source.modes,
     MODE_ORDER,
   );
   const difficultyKeys = collectKeys(
-    games.map((game) => game.difficulty_code),
+    [
+      ...games.map((game) => game.difficulty_code),
+      ...[...ancient.byDifficulty.keys()].map((key) =>
+        existingFoldedKey(
+          games.map((game) => game.difficulty_code),
+          source.difficulties,
+          foldCode(key),
+          key,
+        ),
+      ),
+    ],
     source.difficulties,
     DIFFICULTY_ORDER,
   );
@@ -639,19 +769,34 @@ export function buildPandemicStats(
     RESULT_ORDER,
   );
 
-  const modes = countRows(modeKeys, games, "game_mode_code", modeLabel);
-  const difficulties = countRows(difficultyKeys, games, "difficulty_code", difficultyLabel);
-  const results = countRows(resultKeys, games, "result_code", resultLabel).sort(
-    (left, right) => right.games - left.games || left.label.localeCompare(right.label, "cs"),
+  const modes = withAncientCounts(
+    countRows(modeKeys, games, "game_mode_code", modeLabel),
+    gameCount,
+    (row) => (foldCode(row.key) === "klasika" || foldCode(row.label) === "klasika" ? ancient : null),
   );
+  const difficulties = withAncientCounts(
+    countRows(difficultyKeys, games, "difficulty_code", difficultyLabel),
+    gameCount,
+    (row) => ancient.byDifficulty.get(row.key) ?? matchAncientDifficulty(ancient.byDifficulty, row),
+  );
+  const results = countRows(resultKeys, games, "result_code", resultLabel)
+    .map((row) => ({ ...row, share: share(row.games, detailedCount) }))
+    .sort((left, right) => right.games - left.games || left.label.localeCompare(right.label, "cs"));
 
   const counts = modeKeys.map((mode) =>
-    difficultyKeys.map(
-      (difficulty) =>
-        games.filter(
-          (game) => game.game_mode_code === mode && game.difficulty_code === difficulty,
-        ).length,
-    ),
+    difficultyKeys.map((difficulty) => {
+      const detailed = games.filter(
+        (game) => game.game_mode_code === mode && game.difficulty_code === difficulty,
+      ).length;
+      const extra =
+        foldCode(mode) === "klasika" || foldCode(modeLabel(mode)) === "klasika"
+          ? (ancient.byDifficulty.get(difficulty)?.games ??
+            matchAncientDifficulty(ancient.byDifficulty, { key: difficulty, label: difficultyLabel(difficulty) })
+              ?.games ??
+            0)
+          : 0;
+      return detailed + extra;
+    }),
   );
 
   const roles = summarizeRoles(source, "any");
@@ -777,7 +922,10 @@ export function buildPandemicStats(
 
   const roleChangeFrom = sideRows(fromCounts);
   const roleChangeTo = sideRows(toCounts);
-  const favorites = summarizeFavorites(source);
+  const favorites = summarizeFavorites(source).map((row) => ({
+    ...row,
+    share: share(row.games, gameCount),
+  }));
   const playerCounts = summarizePlayerCounts(source);
 
   let none = 0;
@@ -833,8 +981,8 @@ export function buildPandemicStats(
     wins,
     winRate: share(wins, gameCount),
     seats: source.seats.length,
-    averagePlayers: gameCount > 0 ? source.seats.length / gameCount : null,
-    gamesWithRoleChange: gameCount - none,
+    averagePlayers: detailedCount > 0 ? source.seats.length / detailedCount : null,
+    gamesWithRoleChange: detailedCount - none,
     roleChanges: source.roleChanges.length,
     firstPlayedAt: playedDates[0] ?? null,
     lastPlayedAt: playedDates.at(-1) ?? null,
@@ -883,12 +1031,12 @@ const RETIRED_ROLE_FOLDS = new Set([
   "bioterorista",
   "booterorista",
   "bio",
-  "kontak",
-  "cont",
   "lokalka",
   "lokal",
   "rejza",
   "pilot",
+  "anal",
+  "analytik",
 ]);
 
 const FAVORITE_COMBOS = [
@@ -951,7 +1099,9 @@ export function summarizeRoles(source: StatsSource, lens: RoleLens = "any"): Rol
     role: string | null,
     field: "starts" | "arrivals" | "departures",
   ) {
-    if (!role || !gameById.has(gameId)) return;
+    const canonical = canonicalRoleCode(role);
+    if (!canonical || !gameById.has(gameId)) return;
+    role = canonical;
     const roles = byGame.get(gameId) ?? new Map<string, { starts: number; arrivals: number; departures: number }>();
     const current = roles.get(role) ?? { starts: 0, arrivals: 0, departures: 0 };
     current[field] += 1;
@@ -996,12 +1146,16 @@ export function summarizeRoles(source: StatsSource, lens: RoleLens = "any"): Rol
   }
 
   const gameCount = source.games.length;
-  const keys = new Set<string>([...source.roles.map((role) => role.code), ...totals.keys()]);
+  const keys = new Set<string>([
+    ...source.roles.map((role) => canonicalRoleCode(role.code) ?? role.code),
+    ...totals.keys(),
+  ]);
   return [...keys].filter(Boolean).map((key) => {
     const total = totals.get(key);
     const played = total?.games.size ?? 0;
     const roleWins = total ? winsAmong(total.games, gameById) : 0;
-    const label = roleLabel(key);
+    const label =
+      key === "cont" ? "Konťák" : key === "anal" ? "Analytik" : roleLabel(key);
     return {
       key,
       label,

@@ -1,7 +1,13 @@
 import { createClient as createAdminClient, type SupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
 import { sortDiseaseStates } from "@/lib/pandemic/disease-states";
-import { isHiddenRoleCode, type CodeLabel, type PandemicCatalogs, type PlayerOption } from "@/lib/pandemic/drafts";
+import {
+  isHiddenRoleCode,
+  unifyCatalogRoles,
+  type CodeLabel,
+  type PandemicCatalogs,
+  type PlayerOption,
+} from "@/lib/pandemic/drafts";
 
 const CODE_TABLES = [
   ["roles", "roles"],
@@ -93,7 +99,7 @@ async function readCatalogs(supabase: SupabaseClient): Promise<PandemicCatalogs>
     catalogs[key] = values;
   }
   catalogs.diseaseStates = sortDiseaseStates(catalogs.diseaseStates);
-  catalogs.roles = catalogs.roles.filter((role) => !isHiddenRoleCode(role.code));
+  catalogs.roles = unifyCatalogRoles(catalogs.roles.filter((role) => !isHiddenRoleCode(role.code)));
 
   return catalogs;
 }
