@@ -19,11 +19,12 @@ import {
   emptyDraftData,
   emptyPlayer,
   foldCode,
-  isAnalystRole,
+  isRetiredRole,
   modeAllowsPurple,
   modeAllowsVirulentStrain,
   prepareDraft,
   roleChangeOrigin,
+  selectableCatalogRoles,
   sortGameResults,
   type CodeLabel,
   type DraftData,
@@ -35,7 +36,6 @@ import { announceBadgeFromPayload } from "@/lib/badges-client";
 import type { RecentGame } from "@/lib/pandemic/stats";
 
 const PLAYER_PRIORITY = ["Dorian", "Gart", "Usha", "Ruiner", "Thunder", "Zelwa"];
-const ROLE_SINK = ["bio", "lokál", "pilot", "rejža", "vir"];
 const SETUP_PRESETS = [
   {
     id: "leg-klasika",
@@ -76,17 +76,9 @@ const addRowClassName =
   "inline-flex h-10 items-center justify-center rounded-full border border-emerald-200/80 bg-emerald-500 px-5 text-sm font-semibold text-zinc-950 shadow-[0_10px_30px_-12px_rgba(16,185,129,0.95)] transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/10 disabled:text-zinc-500 disabled:shadow-none";
 
 function sortRoles(roles: CodeLabel[]) {
-  const rank = new Map(ROLE_SINK.map((code, index) => [foldCode(code), index]));
-  return [...roles].sort((left, right) => {
-    const leftRank = rank.get(foldCode(left.code));
-    const rightRank = rank.get(foldCode(right.code));
-    if (leftRank === undefined && rightRank === undefined) {
-      return left.name_cs.localeCompare(right.name_cs, "cs");
-    }
-    if (leftRank === undefined) return -1;
-    if (rightRank === undefined) return 1;
-    return leftRank - rightRank;
-  });
+  return [...selectableCatalogRoles(roles)].sort((left, right) =>
+    left.name_cs.localeCompare(right.name_cs, "cs"),
+  );
 }
 
 function sortPlayers(players: PlayerOption[]) {
@@ -145,7 +137,7 @@ export function NewGameForm({ catalogs: initialCatalogs }: { catalogs: PandemicC
   const [catalogs, setCatalogs] = useState(() => ({
     ...initialCatalogs,
     players: sortPlayers(initialCatalogs.players),
-    roles: sortRoles(initialCatalogs.roles.filter((role) => !isAnalystRole(role.code, role.name_cs))),
+    roles: sortRoles(initialCatalogs.roles),
   }));
   const [form, setForm] = useState<DraftData>(freshForm);
   const [diseaseAuto, setDiseaseAuto] = useState<DiseaseAutoFill>({});
@@ -199,13 +191,12 @@ export function NewGameForm({ catalogs: initialCatalogs }: { catalogs: PandemicC
     if (!role?.code) {
       throw new Error("Roli se nepodařilo uložit.");
     }
+    if (isRetiredRole(role.code, role.name_cs)) {
+      throw new Error("Tahle role se už nehraje.");
+    }
     setCatalogs((current) => ({
       ...current,
-      roles: sortRoles(
-        [...current.roles.filter((item) => item.code !== role.code), role].filter(
-          (item) => !isAnalystRole(item.code, item.name_cs),
-        ),
-      ),
+      roles: sortRoles([...current.roles.filter((item) => item.code !== role.code), role]),
     }));
   }
 
