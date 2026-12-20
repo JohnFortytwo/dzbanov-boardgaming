@@ -11,9 +11,11 @@ import {
   foldCode,
   modeAllowsPurple,
   modeAllowsVirulentStrain,
+  isRetiredRole,
   presentDraft,
   prepareDraft,
   roleChangeOrigin,
+  selectableCatalogRoles,
   sortGameResults,
   type CodeLabel,
   type CardContent,
@@ -388,6 +390,9 @@ export function TranscriptionWorkspace() {
     if (!role?.code) {
       throw new Error("Roli se nepodařilo uložit.");
     }
+    if (isRetiredRole(role.code, role.name_cs)) {
+      throw new Error("Tahle role se už nehraje.");
+    }
     setCatalogs((current) => ({
       ...current,
       roles: sortByName(
@@ -686,7 +691,7 @@ export function TranscriptionWorkspace() {
                     <CodeSelect
                       label={`Role ${playerIndex + 1}`}
                       value={player.role_code}
-                      options={roleLabels(catalogs.roles || [])}
+                      options={roleLabels(catalogs.roles || [], player.role_code)}
                       placeholder="Role"
                       onChange={(role_code) => updatePlayer(playerIndex, { role_code })}
                     />
@@ -759,7 +764,10 @@ export function TranscriptionWorkspace() {
                     <CodeSelect
                       label="Z role"
                       value={roleChangeOrigin(form.players, form.role_changes, changeIndex)}
-                      options={roleLabels(catalogs.roles || [])}
+                      options={roleLabels(
+                        catalogs.roles || [],
+                        roleChangeOrigin(form.players, form.role_changes, changeIndex),
+                      )}
                       placeholder="Podle hráče"
                       disabled
                       onChange={() => undefined}
@@ -768,7 +776,7 @@ export function TranscriptionWorkspace() {
                   <CodeSelect
                     label="Na roli"
                     value={change.to_role_code}
-                    options={roleLabels(catalogs.roles || [])}
+                    options={roleLabels(catalogs.roles || [], change.to_role_code)}
                     placeholder="Na roli"
                     onChange={(to_role_code) =>
                       updateRoleChange(changeIndex, { to_role_code })
@@ -1378,8 +1386,13 @@ function Field({
   );
 }
 
-function roleLabels(roles: CodeLabel[]): CodeLabel[] {
-  return roles.map((role) => ({
+function roleLabels(roles: CodeLabel[], current?: string | null): CodeLabel[] {
+  const selectable = selectableCatalogRoles(roles);
+  const currentRole =
+    current && !selectable.some((role) => role.code === current)
+      ? roles.find((role) => role.code === current)
+      : undefined;
+  return [...selectable, ...(currentRole ? [currentRole] : [])].map((role) => ({
     code: role.code,
     name_cs: displayRoleCode(role.code).toUpperCase(),
   }));

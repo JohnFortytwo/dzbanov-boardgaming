@@ -152,6 +152,32 @@ export const CONTAK_ROLE_NAME = "Konťák";
 export const ANALYST_ROLE_CODE = "anal";
 export const ANALYST_ROLE_NAME = "Analytik";
 
+const RETIRED_ROLE_FOLDS = new Set([
+  "virolozka",
+  "vir",
+  "bioterorista",
+  "booterorista",
+  "bio",
+  "lokalka",
+  "lokal",
+  "rejza",
+  "pilot",
+  "anal",
+  "analytik",
+]);
+
+export function isRetiredRole(code: string | null | undefined, label?: string | null) {
+  return [code, label].some((value) => {
+    if (!value) return false;
+    const visible = value.startsWith(HIDDEN_ROLE_PREFIX) ? value.slice(HIDDEN_ROLE_PREFIX.length) : value;
+    return RETIRED_ROLE_FOLDS.has(foldCode(visible));
+  });
+}
+
+export function selectableCatalogRoles(roles: CodeLabel[]): CodeLabel[] {
+  return roles.filter((role) => !isRetiredRole(role.code, role.name_cs));
+}
+
 const CONTAK_ROLE_FOLDS = new Set([
   "plan",
   "planovac",

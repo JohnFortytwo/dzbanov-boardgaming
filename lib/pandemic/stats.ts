@@ -2,8 +2,11 @@ import { DISEASE_STATE_ORDER } from "@/lib/pandemic/disease-states";
 import {
   canonicalRoleCode,
   foldCode,
+  isRetiredRole,
   modeAllowsVirulentStrain,
 } from "@/lib/pandemic/drafts";
+
+export { isRetiredRole };
 
 export type CodeName = {
   code: string;
@@ -1025,20 +1028,6 @@ export function buildPandemicStatsBundle(source: StatsSource): PandemicStatsBund
   };
 }
 
-const RETIRED_ROLE_FOLDS = new Set([
-  "virolozka",
-  "vir",
-  "bioterorista",
-  "booterorista",
-  "bio",
-  "lokalka",
-  "lokal",
-  "rejza",
-  "pilot",
-  "anal",
-  "analytik",
-]);
-
 const FAVORITE_COMBOS = [
   { key: "klasika-legendarni", label: "Legendární klasika", mode: "klasika", difficulty: "legendarni" },
   {
@@ -1064,10 +1053,6 @@ const MONTH_LABELS = [
   "listopad",
   "prosinec",
 ];
-
-export function isRetiredRole(code: string, label: string) {
-  return [foldCode(code), foldCode(label)].some((value) => RETIRED_ROLE_FOLDS.has(value));
-}
 
 function playerCountLabel(count: number) {
   if (count === 1) return "1 hráč";
