@@ -27,7 +27,7 @@ import {
 } from "@/lib/pandemic/drafts";
 import { announceBadgeFromPayload } from "@/lib/badges-client";
 import { applyDiseaseResultLink, type DiseaseAutoFill } from "@/lib/pandemic/disease-link";
-import { QuickCreate } from "@/app/pandemic/game-fields";
+import { blackSwatch, QuickCreate } from "@/app/pandemic/game-fields";
 
 const fieldClassName =
   "scheme-dark h-9 w-full rounded-xl border border-white/10 bg-zinc-950/60 px-3 text-[13px] text-white outline-none ring-emerald-400/40 transition focus:border-emerald-400/40 focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60";
@@ -79,7 +79,7 @@ const diseases = [
   { key: "yellow_disease", label: "Žlutá", dot: "bg-yellow-400" },
   { key: "red_disease", label: "Červená", dot: "bg-red-500" },
   { key: "blue_disease", label: "Modrá", dot: "bg-sky-500" },
-  { key: "black_disease", label: "Černá", dot: "bg-zinc-100" },
+  { key: "black_disease", label: "Černá", dot: blackSwatch },
   { key: "purple_disease", label: "Fialová", dot: "bg-purple-500" },
 ] as const;
 
