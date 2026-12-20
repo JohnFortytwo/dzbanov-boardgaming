@@ -7,11 +7,13 @@ import { diseaseStatePills } from "@/lib/pandemic/disease-link";
 export const fieldClassName =
   "scheme-dark h-9 w-full rounded-xl border border-white/10 bg-zinc-950/60 px-3 text-[13px] text-white outline-none ring-emerald-400/40 transition focus:border-emerald-400/40 focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60";
 
+export const blackSwatch = "bg-black ring-1 ring-zinc-300";
+
 export const diseaseFields = [
   { key: "yellow_disease", label: "Žlutá", dot: "bg-yellow-400" },
   { key: "red_disease", label: "Červená", dot: "bg-red-500" },
   { key: "blue_disease", label: "Modrá", dot: "bg-sky-500" },
-  { key: "black_disease", label: "Černá", dot: "bg-zinc-100" },
+  { key: "black_disease", label: "Černá", dot: blackSwatch },
   { key: "purple_disease", label: "Fialová", dot: "bg-purple-500" },
 ] as const;
 
@@ -215,7 +217,7 @@ const STRAIN_SWATCHES: { match: string[]; swatch: string }[] = [
   { match: ["zluta", "yellow"], swatch: "bg-yellow-400" },
   { match: ["cervena", "red"], swatch: "bg-red-500" },
   { match: ["modra", "blue"], swatch: "bg-sky-500" },
-  { match: ["cerna", "black"], swatch: "bg-zinc-100" },
+  { match: ["cerna", "black"], swatch: "bg-black border-2 border-zinc-300" },
 ];
 
 function strainChoices(options: CodeLabel[]) {
